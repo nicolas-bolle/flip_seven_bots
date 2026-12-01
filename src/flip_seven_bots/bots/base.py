@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from inspect import Parameter, signature
+from typing import cast
 
 from flip_seven_bots.game import Bot
 
@@ -14,10 +15,12 @@ BotFactory = Callable[[int | None], Bot]
 def parameter_names(bot_type: type[Bot]) -> tuple[str, ...]:
     """The parameters of ``bot_type``: its ``__init__`` arguments other than ``seed``.
 
-    Raises ``TypeError`` if ``__init__`` takes ``*args`` or ``**kwargs``.
+    Raises ``TypeError`` if ``__init__`` takes ``*args`` or ``**kwargs``, or
+    does not accept ``seed``.
     """
+    arguments = signature(bot_type).parameters
     names = []
-    for parameter in signature(bot_type).parameters.values():
+    for parameter in arguments.values():
         if parameter.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
             raise TypeError(
                 f'{bot_type.__name__}.__init__ must name each parameter, '
@@ -25,6 +28,11 @@ def parameter_names(bot_type: type[Bot]) -> tuple[str, ...]:
             )
         if parameter.name != 'seed':
             names.append(parameter.name)
+    if 'seed' not in arguments:
+        raise TypeError(
+            f'{bot_type.__name__}.__init__ must accept seed: int | None = None, '
+            'even if it ignores it'
+        )
     return tuple(names)
 
 
@@ -47,10 +55,8 @@ def parameter_values(bot: Bot) -> dict[str, object]:
 def fresh(bot: Bot, seed: int | None) -> Bot:
     """A new bot with the same parameters and a new seed, for one game.
 
-    Parameter values are shared with ``bot``, not copied. The seed is passed
-    only if the bot's ``__init__`` accepts ``seed``.
+    Parameter values are shared with ``bot``, not copied.
     """
-    values = parameter_values(bot)
-    if 'seed' in signature(type(bot)).parameters:
-        values['seed'] = seed
-    return type(bot)(**values)
+    # The seed argument is checked at runtime by parameter_names.
+    bot_type = cast('Callable[..., Bot]', type(bot))
+    return bot_type(**parameter_values(bot), seed=seed)

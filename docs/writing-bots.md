@@ -16,7 +16,7 @@ from flip_seven_bots.game import GameView, HitOrStay, Move
 
 
 class CarefulBot(Bot):
-    def __init__(self, threshold: int) -> None:
+    def __init__(self, threshold: int, *, seed: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold
@@ -44,9 +44,9 @@ The rules for a bot that can be saved, loaded, or passed to a tournament:
   attribute of the same name (`self.threshold = threshold`), so the bot can be
   copied for each game, saved, and shown as `CarefulBot(threshold=25)`.
   `*args` and `**kwargs` are not allowed.
-- A bot that uses randomness also takes `seed: int | None = None` and builds
-  its own `Random(seed)`. The seed is not a parameter and is not saved; bots
-  without a `seed` argument are treated as deterministic.
+- Every bot also accepts `seed: int | None = None`, keyword-only after the
+  parameters, even if it ignores it. A bot that uses randomness builds its own
+  `Random(seed)` from it. The seed is not a parameter and is not saved.
 - Validate in `__init__` and raise `ValueError`; a bot holding arrays checks
   their shapes there. Keep it cheap, since it runs once per bot per game.
 - Treat parameter values as read-only: the copies made for each game share

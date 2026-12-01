@@ -41,7 +41,7 @@ class ThresholdBot(Bot):
     and the Flip 7 bonus, choose the first legal move.
     """
 
-    def __init__(self, threshold: int) -> None:
+    def __init__(self, threshold: int, *, seed: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold
@@ -67,6 +67,9 @@ class ExpectedValueBot(Bot):
     over the cards that could be drawn. Target choices prefer another player,
     and card and bonus choices take the first legal move.
     """
+
+    def __init__(self, *, seed: int | None = None) -> None:
+        pass
 
     def choose(self, view: GameView) -> Move:
         """Compare expected scores for hit/stay; use simple rules for card effects."""

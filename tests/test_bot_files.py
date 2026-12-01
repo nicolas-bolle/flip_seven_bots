@@ -180,12 +180,16 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(kinds, '_KINDS', dict(kinds._KINDS))
 
     class Listed(ThresholdBot):
-        def __init__(self, threshold: int, extra: list[int]) -> None:
+        def __init__(self, threshold: int, extra: list[int], *, seed: None) -> None:
             super().__init__(threshold)
             self.extra = extra
 
     class Unannotated(ThresholdBot):
-        def __init__(self, threshold) -> None:
+        def __init__(self, threshold, *, seed: None) -> None:
+            super().__init__(threshold)
+
+    class Unseeded(ThresholdBot):
+        def __init__(self, threshold: int) -> None:
             super().__init__(threshold)
 
     class Variadic(ThresholdBot):
@@ -202,6 +206,8 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
         kinds.register('unannotated', Unannotated)
     with pytest.raises(ValueError, match='must name each parameter'):
         kinds.register('variadic', Variadic)
+    with pytest.raises(ValueError, match='must accept seed'):
+        kinds.register('unseeded', Unseeded)
 
 
 def test_saving_an_unregistered_bot_fails(tmp_path: Path) -> None:

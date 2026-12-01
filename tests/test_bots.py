@@ -128,7 +128,7 @@ def test_bots_reject_views_whose_seat_is_not_deciding(
 
 
 class WeightsBot(Bot):
-    def __init__(self, weights: np.ndarray) -> None:
+    def __init__(self, weights: np.ndarray, *, seed: int | None = None) -> None:
         self.weights = weights
 
     def choose(self, view: GameView) -> Move:
@@ -147,19 +147,13 @@ def test_fresh_bot_shares_parameters_and_reseeds_game_state() -> None:
     assert reseeded._random.random() == Random(1).random()
 
 
-def test_fresh_rebuilds_bots_with_and_without_parameters_or_seeds() -> None:
-    class Fixed(ThresholdBot):
+def test_fresh_rejects_bots_that_cannot_be_rebuilt() -> None:
+    class Unseeded(ThresholdBot):
         def __init__(self) -> None:
             super().__init__(30)
 
-    copy = fresh(Fixed(), 1)
-    assert isinstance(copy, Fixed) and copy.threshold == 30
-    assert repr(fresh(ThresholdBot(12), 1)) == 'ThresholdBot(threshold=12)'
-
-
-def test_fresh_rejects_bots_whose_parameters_cannot_be_read_back() -> None:
     class Unstored(ThresholdBot):
-        def __init__(self, limit: int) -> None:
+        def __init__(self, limit: int, *, seed: int | None = None) -> None:
             super().__init__(limit)
 
     class Variadic(ThresholdBot):
@@ -170,6 +164,8 @@ def test_fresh_rejects_bots_whose_parameters_cannot_be_read_back() -> None:
         fresh(Unstored(3), 1)
     with pytest.raises(TypeError, match=r'must name each parameter, not take \*args'):
         fresh(Variadic(3), 1)
+    with pytest.raises(TypeError, match='must accept seed'):
+        fresh(Unseeded(), 1)
     with pytest.raises(TypeError, match='bot factory'):
         play_tournament({'a': Unstored(3), 'b': ThresholdBot(30)}, games=1)
     assert repr(Unstored(3)).startswith('<')
