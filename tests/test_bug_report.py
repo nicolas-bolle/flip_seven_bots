@@ -37,7 +37,7 @@ def played_table(moves: int = 25) -> Table:
         [
             Seat('Ann'),
             Seat('Rando', RandomBot(seed=3)),
-            Seat('Thresh', ThresholdBot(20)),
+            Seat('Thresh', ThresholdBot(threshold=20)),
         ],
         seed=11,
         bot_delay_ms=0,
@@ -60,7 +60,7 @@ def test_report_describes_the_table_and_message(tmp_path: Path) -> None:
     text = path.read_text()
     assert 'Scores look wrong\nafter a freeze' in text
     assert '| 1 | Rando | RandomBot |' in text
-    assert '| 2 | Thresh | ThresholdBot(20) |' in text
+    assert '| 2 | Thresh | ThresholdBot(threshold=20) |' in text
     assert f'**Round:** {table.game.round_number}' in text
     assert f'<summary>{len(table.game.hidden_deck())} cards' in text
     assert '## Error' not in text

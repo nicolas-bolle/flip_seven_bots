@@ -92,7 +92,9 @@ def test_changing_a_view_does_not_change_the_game() -> None:
     game, view = opening()
     before = public(game)
     view.pin_deck(Random(1))
-    view.play([LeavesChangesBehind(RandomBot(seed)) for seed in range(3)], until='game')
+    view.play(
+        [LeavesChangesBehind(RandomBot(seed=seed)) for seed in range(3)], until='game'
+    )
     assert view.is_finished
     assert public(game) == before
 
@@ -236,7 +238,7 @@ def test_rolling_back_restores_the_deck_pinned_at_the_mark() -> None:
 def test_playing_a_round_stops_before_the_next_deal() -> None:
     _, view = opening()
     view.pin_deck(Random(2))
-    view.play([ThresholdBot(15)] * 3)
+    view.play([ThresholdBot(threshold=15)] * 3)
     assert view.last_round is not None and view.last_round.round_number == 1
     assert view.round_number == 2 and view.card_for is not None
 
@@ -253,8 +255,8 @@ def test_playouts_undo_what_bots_leave_behind(rules: Rules) -> None:
         view.play(bots, until='game')
         return public(view)
 
-    tidy: list[Bot] = [RandomBot(seed) for seed in range(3)]
-    messy: list[Bot] = [LeavesChangesBehind(RandomBot(seed)) for seed in range(3)]
+    tidy: list[Bot] = [RandomBot(seed=seed) for seed in range(3)]
+    messy: list[Bot] = [LeavesChangesBehind(RandomBot(seed=seed)) for seed in range(3)]
     assert finish(tidy) == finish(messy)
 
 

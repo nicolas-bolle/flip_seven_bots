@@ -261,7 +261,10 @@ def test_brutal_flip_seven_can_take_or_subtract_the_bonus(
 @pytest.mark.parametrize('brutal', [False, True])
 def test_vengeance_game_completes_through_scene(brutal: bool) -> None:
     table = Table(
-        [Seat('Bot 1', ThresholdBot(25)), Seat('Bot 2', ThresholdBot(25))],
+        [
+            Seat('Bot 1', ThresholdBot(threshold=25)),
+            Seat('Bot 2', ThresholdBot(threshold=25)),
+        ],
         seed=42,
         rules=VengeanceRules(brutal=brutal),
         bot_delay_ms=0,

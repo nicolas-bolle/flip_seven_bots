@@ -142,7 +142,7 @@ def test_run_prints_progress_and_summary_and_saves_results(
 
 
 def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
-    bots = {'a': ThresholdBot(10), 'b': ThresholdBot(30)}
+    bots = {'a': ThresholdBot(threshold=10), 'b': ThresholdBot(threshold=30)}
     with pytest.raises(ValueError, match='games'):
         play_tournament(bots, games=0)
     records = play_tournament(bots, games=3, seed=4)
@@ -153,7 +153,10 @@ def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
         [first, *rest], list(bots), initial_rating=1500
     )
     direct = run_tournament(
-        {'a': ThresholdBot(10), 'b': ThresholdBot(30)}, games=3, seed=4, progress=False
+        {'a': ThresholdBot(threshold=10), 'b': ThresholdBot(threshold=30)},
+        games=3,
+        seed=4,
+        progress=False,
     )
     pd.testing.assert_frame_equal(rebuilt.games, direct.games)
     pd.testing.assert_frame_equal(rebuilt.summary, direct.summary)
@@ -167,7 +170,11 @@ def test_rating_options_reach_the_tournament() -> None:
 
     fast = replace(
         options,
-        bots={'a': ThresholdBot(10), 'b': ThresholdBot(30), 'c': ThresholdBot(20)},
+        bots={
+            'a': ThresholdBot(threshold=10),
+            'b': ThresholdBot(threshold=30),
+            'c': ThresholdBot(threshold=20),
+        },
     )
     result = fast.run(progress=False)
     assert result.games['game'].max() == 9
@@ -183,7 +190,7 @@ def test_bots_command_lists_presets_and_user_bots(
     from flip_seven_bots.cli import main
 
     monkeypatch.chdir(tmp_path)
-    save_bot(ThresholdBot(27), tmp_path / 'bots' / 't27.toml')
+    save_bot(ThresholdBot(threshold=27), tmp_path / 'bots' / 't27.toml')
     (tmp_path / 'bots' / 'broken.toml').write_text('kind = "nope"')
     main(['bots'])
     listing = capsys.readouterr().out.splitlines()
@@ -203,11 +210,11 @@ def test_saved_settings_describe_bot_instances_and_factories(tmp_path: Path) -> 
     from flip_seven_bots.tournament.cli import save_results
 
     def factory(seed: int | None) -> RandomBot:
-        return RandomBot(seed)
+        return RandomBot(seed=seed)
 
     options = replace(
         parse_options(['--games', '1', '--jobs', '1']),
-        bots={'t': ThresholdBot(30), 'r': factory},
+        bots={'t': ThresholdBot(threshold=30), 'r': factory},
     )
     save_results(options.run(progress=False), tmp_path, options)
     bots = json.loads((tmp_path / 'settings.json').read_text())['bots']

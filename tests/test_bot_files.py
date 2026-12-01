@@ -24,6 +24,7 @@ from flip_seven_bots.tournament import run_tournament
 class NetBot(Bot):
     def __init__(
         self,
+        *,
         scale: float,
         layers: tuple[int, ...],
         weights: np.ndarray,
@@ -52,7 +53,7 @@ def write(path: Path, text: str) -> Path:
 
 def test_saved_scalar_bot_loads_back_with_its_parameters(tmp_path: Path) -> None:
     path = tmp_path / 'nested' / 't27.toml'
-    save_bot(ThresholdBot(np.int64(27)), path, name='Threshold 27')  # pyright: ignore[reportArgumentType]
+    save_bot(ThresholdBot(threshold=np.int64(27)), path, name='Threshold 27')  # pyright: ignore[reportArgumentType]
     assert 'commit = ' in path.read_text()
     assert not path.with_suffix('.npz').exists()
 
@@ -67,7 +68,7 @@ def test_saved_array_bot_loads_back_with_dtype_and_default_name(
 ) -> None:
     weights = np.arange(6, dtype=np.float32).reshape(2, 3)
     path = tmp_path / 'net.toml'
-    save_bot(NetBot(2, (2, 3), weights), path)
+    save_bot(NetBot(scale=2, layers=(2, 3), weights=weights), path)
     assert 'arrays = "net.npz"' in path.read_text()
 
     loaded = load_bot(path)
@@ -82,7 +83,7 @@ def test_saved_array_bot_loads_back_with_dtype_and_default_name(
 
 def test_loaded_bot_survives_pickling(tmp_path: Path, net_kind: None) -> None:
     path = tmp_path / 'net.toml'
-    save_bot(NetBot(1.5, (2,), np.ones(2)), path)
+    save_bot(NetBot(scale=1.5, layers=(2,), weights=np.ones(2)), path)
     loaded = loads(dumps(load_bot(path)))
     assert isinstance(loaded, LoadedBot)
     bot = loaded(1)
@@ -91,10 +92,10 @@ def test_loaded_bot_survives_pickling(tmp_path: Path, net_kind: None) -> None:
 
 def test_hash_covers_both_files(tmp_path: Path, net_kind: None) -> None:
     path = tmp_path / 'net.toml'
-    save_bot(NetBot(1.0, (2,), np.ones(2)), path)
+    save_bot(NetBot(scale=1.0, layers=(2,), weights=np.ones(2)), path)
     first = load_bot(path).sha256
     assert load_bot(path).sha256 == first
-    save_bot(NetBot(1.0, (2,), np.zeros(2)), path)
+    save_bot(NetBot(scale=1.0, layers=(2,), weights=np.zeros(2)), path)
     assert load_bot(path).sha256 != first
 
 
@@ -180,17 +181,21 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(kinds, '_KINDS', dict(kinds._KINDS))
 
     class Listed(ThresholdBot):
-        def __init__(self, threshold: int, extra: list[int], *, seed: None) -> None:
-            super().__init__(threshold)
+        def __init__(self, *, threshold: int, extra: list[int], seed: None) -> None:
+            super().__init__(threshold=threshold)
             self.extra = extra
 
     class Unannotated(ThresholdBot):
-        def __init__(self, threshold, *, seed: None) -> None:
-            super().__init__(threshold)
+        def __init__(self, *, threshold, seed: None) -> None:
+            super().__init__(threshold=threshold)
 
     class Unseeded(ThresholdBot):
-        def __init__(self, threshold: int) -> None:
-            super().__init__(threshold)
+        def __init__(self, *, threshold: int) -> None:
+            super().__init__(threshold=threshold)
+
+    class Positional(ThresholdBot):
+        def __init__(self, threshold: int, *, seed: None = None) -> None:
+            super().__init__(threshold=threshold)
 
     class Variadic(ThresholdBot):
         def __init__(self, **kwargs: int) -> None:
@@ -208,6 +213,9 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
         kinds.register('variadic', Variadic)
     with pytest.raises(ValueError, match='must accept seed'):
         kinds.register('unseeded', Unseeded)
+    with pytest.raises(ValueError, match="'threshold' as a keyword-only argument"):
+        kinds.register('positional', Positional)
+    assert 'positional' not in kinds.kinds()
 
 
 def test_saving_an_unregistered_bot_fails(tmp_path: Path) -> None:
@@ -215,7 +223,7 @@ def test_saving_an_unregistered_bot_fails(tmp_path: Path) -> None:
         pass
 
     with pytest.raises(ValueError, match='not a registered bot kind'):
-        save_bot(Unregistered(1), tmp_path / 'x.toml')
+        save_bot(Unregistered(threshold=1), tmp_path / 'x.toml')
 
 
 def test_presets_are_listed_in_order_and_match_the_bundled_files() -> None:
@@ -236,9 +244,9 @@ def test_resolve_finds_presets_user_bots_and_paths(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     assert available() == PRESETS
-    save_bot(ThresholdBot(27), tmp_path / 'bots' / 'zeta.toml', name='Z')
-    save_bot(ThresholdBot(12), tmp_path / 'bots' / 'alpha.toml')
-    save_bot(ThresholdBot(5), tmp_path / 'elsewhere' / 'x.toml')
+    save_bot(ThresholdBot(threshold=27), tmp_path / 'bots' / 'zeta.toml', name='Z')
+    save_bot(ThresholdBot(threshold=12), tmp_path / 'bots' / 'alpha.toml')
+    save_bot(ThresholdBot(threshold=5), tmp_path / 'elsewhere' / 'x.toml')
     assert available() == (*PRESETS, 'alpha', 'zeta')
 
     preset = resolve('threshold-30')
@@ -265,7 +273,7 @@ def test_resolve_rejects_unknown_blank_and_duplicate_names(
     with pytest.raises(ValueError, match='x.toml: cannot read'):
         resolve('x.toml')
 
-    save_bot(ThresholdBot(1), tmp_path / 'bots' / 'random.toml')
+    save_bot(ThresholdBot(threshold=1), tmp_path / 'bots' / 'random.toml')
     with pytest.raises(
         ValueError, match=r"'random' is used by both.*bots/random\.toml"
     ):
@@ -282,9 +290,9 @@ def test_tournament_from_bot_files_matches_one_from_instances() -> None:
     from_instances = play(
         {
             'random': RandomBot(),
-            'threshold-20': ThresholdBot(20),
-            'threshold-30': ThresholdBot(30),
-            'threshold-40': ThresholdBot(40),
+            'threshold-20': ThresholdBot(threshold=20),
+            'threshold-30': ThresholdBot(threshold=30),
+            'threshold-40': ThresholdBot(threshold=40),
             'expected': ExpectedValueBot(),
         }
     )

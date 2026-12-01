@@ -16,7 +16,7 @@ from flip_seven_bots.game import GameView, HitOrStay, Move
 
 
 class CarefulBot(Bot):
-    def __init__(self, threshold: int, *, seed: int | None = None) -> None:
+    def __init__(self, *, threshold: int, seed: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold
@@ -40,12 +40,13 @@ structure is to match on it and hand each case to a function from
 
 The rules for a bot that can be saved, loaded, or passed to a tournament:
 
-- Each `__init__` argument is a parameter. Annotate it, and store it as an
-  attribute of the same name (`self.threshold = threshold`), so the bot can be
-  copied for each game, saved, and shown as `CarefulBot(threshold=25)`.
-  `*args` and `**kwargs` are not allowed.
-- Every bot also accepts `seed: int | None = None`, keyword-only after the
-  parameters, even if it ignores it. A bot that uses randomness builds its own
+- Each `__init__` argument is a parameter and must be keyword-only (declared
+  after `*`), so bots are always built as `CarefulBot(threshold=25)`. Annotate
+  each one and store it as an attribute of the same name
+  (`self.threshold = threshold`), so the bot can be copied for each game,
+  saved, and shown in the same form. `*args` and `**kwargs` are not allowed.
+- Every bot also accepts `seed: int | None = None`, after its parameters, even
+  if it ignores it. A bot that uses randomness builds its own
   `Random(seed)` from it. The seed is not a parameter and is not saved.
 - Validate in `__init__` and raise `ValueError`; a bot holding arrays checks
   their shapes there. Keep it cheap, since it runs once per bot per game.
@@ -71,7 +72,7 @@ the `bots/` folder in the working directory:
 from flip_seven_bots.bots import save_bot
 from flip_seven_bots.bots.careful import CarefulBot
 
-save_bot(CarefulBot(25), 'bots/careful-25.toml', name='Careful 25')
+save_bot(CarefulBot(threshold=25), 'bots/careful-25.toml', name='Careful 25')
 ```
 
 The file name, `careful-25`, is now a bot name in every command and setup
@@ -132,8 +133,8 @@ from flip_seven_bots.bots.careful import CarefulBot
 from flip_seven_bots.tournament import run_tournament
 
 if __name__ == '__main__':
-    bots = {f'careful {t}': CarefulBot(t) for t in range(15, 45, 5)}
-    bots['baseline'] = ThresholdBot(30)
+    bots = {f'careful {t}': CarefulBot(threshold=t) for t in range(15, 45, 5)}
+    bots['baseline'] = ThresholdBot(threshold=30)
     bots['expected'] = resolve('expected')
     result = run_tournament(bots, games=100, seed=42, jobs=2)
     print(result.summary)

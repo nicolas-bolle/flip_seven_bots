@@ -30,7 +30,7 @@ The same tools are available from Python:
 from flip_seven_bots.bots import ExpectedValueBot, ThresholdBot
 from flip_seven_bots.simulation import play_game
 
-result = play_game([ThresholdBot(30), ExpectedValueBot()], seed=123)
+result = play_game([ThresholdBot(threshold=30), ExpectedValueBot()], seed=123)
 print(result.winners, [player.total_score for player in result.players])
 ```
 

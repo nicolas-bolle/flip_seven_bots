@@ -26,7 +26,7 @@ from .policies import (
 class RandomBot(Bot):
     """Choose uniformly among legal moves, using an independent random seed."""
 
-    def __init__(self, seed: int | None = None) -> None:
+    def __init__(self, *, seed: int | None = None) -> None:
         self._random = Random(seed)
 
     def choose(self, view: GameView) -> Move:
@@ -41,7 +41,7 @@ class ThresholdBot(Bot):
     and the Flip 7 bonus, choose the first legal move.
     """
 
-    def __init__(self, threshold: int, *, seed: int | None = None) -> None:
+    def __init__(self, *, threshold: int, seed: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold

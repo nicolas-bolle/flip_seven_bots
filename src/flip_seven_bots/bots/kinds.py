@@ -17,8 +17,9 @@ _KEY = re.compile(r'[a-z0-9][a-z0-9_-]*')
 def register(key: str, bot_type: type[Bot]) -> None:
     """Let bot files name ``bot_type`` as ``kind = "key"``.
 
-    Every ``__init__`` argument of ``bot_type`` other than ``seed`` is a
-    parameter and needs an annotation of a supported type.
+    Every ``__init__`` argument of ``bot_type`` must be keyword-only, including
+    ``seed``. The others are parameters and need an annotation of a supported
+    type.
     """
     if not _KEY.fullmatch(key):
         raise ValueError(
@@ -48,10 +49,11 @@ def kinds() -> tuple[str, ...]:
 
 
 def parameters(bot_type: type[Bot]) -> dict[str, object]:
-    """Return each parameter field's name and type, in positional order.
+    """Return each parameter's name and type, in ``__init__`` order.
 
     The type is a scalar type, ``tuple`` of a scalar type, or ``np.ndarray``.
-    Raises ``ValueError`` for a missing annotation or any other type.
+    Raises ``ValueError`` for a missing annotation, any other type, or an
+    ``__init__`` that breaks the rules checked by ``parameter_names``.
     """
     try:
         names = parameter_names(bot_type)

@@ -171,7 +171,7 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     tmp_path: Path,
 ) -> None:
     path = str(tmp_path / 'mine.toml')
-    save_bot(ThresholdBot(27), path)
+    save_bot(ThresholdBot(threshold=27), path)
     scene = TournamentSetupScene(parse_options(['--bot', path, '--bot', 'random']))
     bot = _row_rects(0)[1]
     for _ in range(6):  # five presets, then back to the file

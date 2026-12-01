@@ -94,7 +94,7 @@ All of them support every decision in every game mode. The command line and
 setup screens take a bot by name or by the path of a bot file; `flip7 bots`
 lists the names. For another threshold, save a bot file (see
 [Write and test a bot](writing-bots.md#2-register-it-and-save-a-bot-file)) or
-use `ThresholdBot(score)` from Python.
+use `ThresholdBot(threshold=score)` from Python.
 
 ## Playing games
 
@@ -166,7 +166,7 @@ from flip_seven_bots.game import VengeanceRules
 from flip_seven_bots.simulation import play_game
 
 result = play_game(
-    [ThresholdBot(30), RandomBot(seed=1), ThresholdBot(40)],
+    [ThresholdBot(threshold=30), RandomBot(seed=1), ThresholdBot(threshold=40)],
     seed=123,  # deck seed; independent of the bots' seeds
     rules=VengeanceRules(),  # omit for the base game
 )
@@ -181,7 +181,9 @@ or `None` for a human:
 from flip_seven_bots.bots import ThresholdBot
 from flip_seven_bots.game import Game
 
-game = Game(3, seed=123, bots=[None, ThresholdBot(25), ThresholdBot(30)])
+game = Game(
+    3, seed=123, bots=[None, ThresholdBot(threshold=25), ThresholdBot(threshold=30)]
+)
 game.play_bots()  # bots decide until a human (seat 0) must, or the game ends
 print(game.decision)  # for example HitOrStay(player=0, can_stay=True)
 game.apply(game.legal_moves[0])  # seat 0's move
@@ -298,7 +300,7 @@ class MyBot(Bot):
                 return policies.stay_at_threshold(view, decision, 25)
             case ChooseTarget(card=Card(kind=CardType.FLIP_THREE)):
                 return rollouts.best_move(
-                    view, ThresholdBot(25), samples=50, rng=self.rng
+                    view, ThresholdBot(threshold=25), samples=50, rng=self.rng
                 )
             case ChooseTarget():
                 return policies.prefer_opponent(decision)
@@ -424,7 +426,11 @@ from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
 from flip_seven_bots.tournament import run_tournament
 
 result = run_tournament(
-    {'random': RandomBot(1), 't25': ThresholdBot(25), 'ev': ExpectedValueBot()},
+    {
+        'random': RandomBot(seed=1),
+        't25': ThresholdBot(threshold=25),
+        'ev': ExpectedValueBot(),
+    },
     games=100,
     seed=0,
 )

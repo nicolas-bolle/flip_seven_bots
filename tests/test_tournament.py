@@ -20,7 +20,9 @@ from flip_seven_bots.tournament.ratings import ELO_SCALE
 
 
 def threshold_bots(*thresholds: int) -> dict[str, ThresholdBot]:
-    return {f't{threshold}': ThresholdBot(threshold) for threshold in thresholds}
+    return {
+        f't{threshold}': ThresholdBot(threshold=threshold) for threshold in thresholds
+    }
 
 
 class BrokenBot(Bot):
@@ -96,7 +98,7 @@ def test_tournament_is_reproducible_with_a_seed() -> None:
 
 
 def test_random_bots_are_reproducible_across_worker_counts() -> None:
-    bots = {'random': RandomBot(), 'threshold': ThresholdBot(25)}
+    bots = {'random': RandomBot(), 'threshold': ThresholdBot(threshold=25)}
     sequential = run_tournament(bots, games=8, seed=42, jobs=1, progress=False)
     parallel = run_tournament(bots, games=8, seed=42, jobs=2, progress=False)
     pd.testing.assert_frame_equal(sequential.games, parallel.games)
@@ -116,7 +118,7 @@ def test_default_workers_use_available_cpus_and_preserve_results(
         return original_executor(max_workers=max_workers)
 
     monkeypatch.setattr(core, 'ProcessPoolExecutor', executor)
-    bots = {'random': RandomBot(), 'threshold': ThresholdBot(25)}
+    bots = {'random': RandomBot(), 'threshold': ThresholdBot(threshold=25)}
     sequential = list(play_tournament(bots, games=3, seed=42, jobs=1))
     automatic = list(play_tournament(bots, games=3, seed=42))
     assert automatic == sequential
@@ -142,10 +144,10 @@ def test_factory_gets_fresh_seed_and_bot_for_every_game() -> None:
 
     def factory(seed: int | None) -> RandomBot:
         seeds.append(seed)
-        return RandomBot(seed)
+        return RandomBot(seed=seed)
 
     run_tournament(
-        {'random': factory, 'threshold': ThresholdBot(30)},
+        {'random': factory, 'threshold': ThresholdBot(threshold=30)},
         games=5,
         seed=7,
         progress=False,
@@ -154,20 +156,10 @@ def test_factory_gets_fresh_seed_and_bot_for_every_game() -> None:
     assert len(seeds) == 5 and len(set(seeds)) == 5
 
 
-def test_bot_class_is_accepted_as_a_seeded_factory() -> None:
-    result = run_tournament(
-        {'random': RandomBot, 'threshold': ThresholdBot(30)},
-        games=2,
-        seed=3,
-        progress=False,
-    )
-    assert len(result.games) == 4
-
-
 def test_parallel_worker_errors_reach_the_caller() -> None:
     with pytest.raises(RuntimeError, match='worker bot failed'):
         run_tournament(
-            {'broken': broken_factory, 'other': ThresholdBot(0)},
+            {'broken': broken_factory, 'other': ThresholdBot(threshold=0)},
             games=3,
             seed=3,
             jobs=2,

@@ -33,7 +33,7 @@ def describe_bot(bot: Bot | None) -> str:
         case None:
             return 'human'
         case ThresholdBot(threshold=threshold):
-            return f'ThresholdBot({threshold})'
+            return f'ThresholdBot(threshold={threshold})'
         case _:
             return type(bot).__name__
 

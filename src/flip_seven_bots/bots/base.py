@@ -15,8 +15,8 @@ BotFactory = Callable[[int | None], Bot]
 def parameter_names(bot_type: type[Bot]) -> tuple[str, ...]:
     """The parameters of ``bot_type``: its ``__init__`` arguments other than ``seed``.
 
-    Raises ``TypeError`` if ``__init__`` takes ``*args`` or ``**kwargs``, or
-    does not accept ``seed``.
+    Raises ``TypeError`` if ``__init__`` takes ``*args`` or ``**kwargs``, has
+    an argument that is not keyword-only, or does not accept ``seed``.
     """
     arguments = signature(bot_type).parameters
     names = []
@@ -25,6 +25,11 @@ def parameter_names(bot_type: type[Bot]) -> tuple[str, ...]:
             raise TypeError(
                 f'{bot_type.__name__}.__init__ must name each parameter, '
                 f'not take {parameter}'
+            )
+        if parameter.kind is not Parameter.KEYWORD_ONLY:
+            raise TypeError(
+                f'{bot_type.__name__}.__init__ must take {parameter.name!r} as a '
+                'keyword-only argument, after *'
             )
         if parameter.name != 'seed':
             names.append(parameter.name)
