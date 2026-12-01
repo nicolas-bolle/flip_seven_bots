@@ -25,8 +25,8 @@ def number(value: int) -> Card:
     return Card(CardType.NUMBER, value)
 
 
-def opening(seed: int = 7) -> tuple[Game, GameView]:
-    game = Game(3, seed=seed)
+def opening(random_state: int = 7) -> tuple[Game, GameView]:
+    game = Game(3, random_state=random_state)
     assert game.current_player is not None
     assert Hit() in game.legal_moves
     return game, game.view(game.current_player)
@@ -93,7 +93,11 @@ def test_changing_a_view_does_not_change_the_game() -> None:
     before = public(game)
     view.pin_deck(Random(1))
     view.play(
-        [LeavesChangesBehind(RandomBot(seed=seed)) for seed in range(3)], until='game'
+        [
+            LeavesChangesBehind(RandomBot(random_state=random_state))
+            for random_state in range(3)
+        ],
+        until='game',
     )
     assert view.is_finished
     assert public(game) == before
@@ -170,10 +174,10 @@ def test_an_empty_draw_pile_deals_from_the_discard_pile_and_reshuffles_it() -> N
 def test_sampled_draws_come_from_the_given_rng() -> None:
     _, view = opening()
     draws = []
-    for seed in range(5):
+    for random_state in range(5):
         with view.trial():
             view.apply(Hit())
-            draws.append(view.draw(Random(seed)))
+            draws.append(view.draw(Random(random_state)))
     assert len(set(draws)) > 1
     with view.trial():
         view.apply(Hit())
@@ -199,9 +203,9 @@ def test_pinned_decks_repeat_the_same_cards_after_rolling_back() -> None:
 def test_pinned_decks_come_from_the_given_rng() -> None:
     _, view = opening()
     draws = set()
-    for seed in range(5):
+    for random_state in range(5):
         with view.trial():
-            view.pin_deck(Random(seed))
+            view.pin_deck(Random(random_state))
             draws.add(tuple(drawn_after_hit(view)))
     assert len(draws) > 1
 
@@ -250,13 +254,18 @@ def test_playing_a_round_stops_before_the_next_deal() -> None:
 )
 def test_playouts_undo_what_bots_leave_behind(rules: Rules) -> None:
     def finish(bots: list[Bot]) -> tuple[object, ...]:
-        view = Game(3, seed=4, rules=rules).view(0)
+        view = Game(3, random_state=4, rules=rules).view(0)
         view.pin_deck(Random(9))
         view.play(bots, until='game')
         return public(view)
 
-    tidy: list[Bot] = [RandomBot(seed=seed) for seed in range(3)]
-    messy: list[Bot] = [LeavesChangesBehind(RandomBot(seed=seed)) for seed in range(3)]
+    tidy: list[Bot] = [
+        RandomBot(random_state=random_state) for random_state in range(3)
+    ]
+    messy: list[Bot] = [
+        LeavesChangesBehind(RandomBot(random_state=random_state))
+        for random_state in range(3)
+    ]
     assert finish(tidy) == finish(messy)
 
 

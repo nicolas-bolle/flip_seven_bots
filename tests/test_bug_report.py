@@ -36,10 +36,10 @@ def played_table(moves: int = 25) -> Table:
     table = Table(
         [
             Seat('Ann'),
-            Seat('Rando', RandomBot(seed=3)),
+            Seat('Rando', RandomBot(random_state=3)),
             Seat('Thresh', ThresholdBot(threshold=20)),
         ],
-        seed=11,
+        random_state=11,
         bot_delay_ms=0,
     )
     for _ in range(moves):
@@ -74,7 +74,20 @@ def test_replay_rebuilds_the_reported_game(tmp_path: Path) -> None:
     game = replay(path)
     assert public(game) == public(table.game)
     assert game.hidden_deck() == table.game.hidden_deck()
-    assert replay(path, moves=0).history == Game(3, seed=table.game_seed).history
+    assert (
+        replay(path, moves=0).history
+        == Game(3, random_state=table.game_random_state).history
+    )
+
+
+def test_replay_reads_reports_written_before_the_random_state_rename(
+    tmp_path: Path,
+) -> None:
+    table = played_table()
+    path = write_report(table, 'check', tmp_path, now=NOW)
+    path.write_text(path.read_text().replace('"game_random_state"', '"game_seed"'))
+
+    assert public(replay(path)) == public(table.game)
 
 
 def test_replaying_a_crash_report_reproduces_the_crash(tmp_path: Path) -> None:
@@ -82,7 +95,7 @@ def test_replaying_a_crash_report_reproduces_the_crash(tmp_path: Path) -> None:
         def choose(self, view: GameView) -> Move:
             return Target(5)
 
-    table = Table([Seat('Bot', IllegalBot())], seed=1, bot_delay_ms=0)
+    table = Table([Seat('Bot', IllegalBot())], random_state=1, bot_delay_ms=0)
     with pytest.raises(ValueError, match='illegal move') as crash:
         table.update(0)
     path = write_report(table, 'crashed', tmp_path, error=str(crash.value), now=NOW)
@@ -129,7 +142,7 @@ def test_vengeance_report_replays_card_choices_and_rules(
 ) -> None:
     table = Table(
         [Seat('Ann'), Seat('Ben'), Seat('Cam')],
-        seed=4,
+        random_state=4,
         rules=VengeanceRules(brutal=brutal, target_score=1000),
     )
     chosen_card = False

@@ -23,7 +23,7 @@ folder in the working directory; see
 
 ```shell
 uv run flip7 play                                  # setup window
-uv run flip7 play --human Ann --bot rival=threshold-30 --seed 7
+uv run flip7 play --human Ann --bot rival=threshold-30 --random-state 7
 uv run flip7 play --vengeance --human Ann --bot random
 ```
 
@@ -32,8 +32,8 @@ uv run flip7 play --vengeance --human Ann --bot random
 ```shell
 uv run flip7 tournament                            # setup window
 uv run flip7 tournament --bot random --bot careful=threshold-20 \
-    --games 200 --seed 7 --jobs 2 --output results --plots
-uv run flip7 compare random threshold-30 --games 200 --seed 7
+    --games 200 --random-state 7 --jobs 2 --output results --plots
+uv run flip7 compare random threshold-30 --games 200 --random-state 7
 ```
 
 - `compare A B` is shorthand for `tournament --bot A --bot B` and accepts the
@@ -42,10 +42,10 @@ uv run flip7 compare random threshold-30 --games 200 --seed 7
   window. The default, `-1`, uses all available CPUs; use `1` for sequential
   execution. The tournament setup window also has a Workers field.
 - `--output DIR` saves `games.csv`, `summary.csv`, and `settings.json` (bot
-  sources and file hashes, seed, settings, and source revision). Existing files are overwritten.
+  sources and file hashes, random state, settings, and source revision). Existing files are overwritten.
 - `--plots` also saves HTML plots, and requires `--output`. `--quiet` hides the
   terminal progress bar.
-- Supply `--seed` if the run must be repeatable.
+- Supply `--random-state` if the run must be repeatable.
 
 ## Windows and setup screens
 
@@ -57,14 +57,14 @@ options, and `--no-setup` skips it.
 
 `--vengeance` and `--brutal` choose the game mode for `play`, `tournament`,
 `compare`, and `trace`. In the game
-window, `--seed` controls the decks but not the bots' randomness; press F1 to
+window, `--random-state` controls the decks but not the bots' randomness; press F1 to
 save a bug report with replay data.
 
 ## Inspect and debug
 
 ```shell
 uv run flip7 bots
-uv run flip7 trace --bot threshold-30 --bot random --seat 0 --seed 7 --step
+uv run flip7 trace --bot threshold-30 --bot random --seat 0 --random-state 7 --step
 uv run flip7 replay bug_reports/report.md --moves 10
 ```
 

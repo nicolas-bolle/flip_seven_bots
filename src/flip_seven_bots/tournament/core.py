@@ -33,15 +33,18 @@ DEFAULT_JOBS = -1
 class _GamePlan:
     game: int
     order: tuple[str, ...]
-    deck_seed: int
-    bot_seeds: tuple[int, ...]
+    deck_random_state: int
+    bot_random_states: tuple[int, ...]
     factories: tuple[BotFactory, ...]
     rules: Rules | None
 
 
 def _play_plan(plan: _GamePlan) -> tuple[int, ...]:
-    bots = [factory(seed) for factory, seed in zip(plan.factories, plan.bot_seeds)]
-    final = play_game(bots, seed=plan.deck_seed, rules=plan.rules)
+    bots = [
+        factory(random_state)
+        for factory, random_state in zip(plan.factories, plan.bot_random_states)
+    ]
+    final = play_game(bots, random_state=plan.deck_random_state, rules=plan.rules)
     return tuple(view.total_score for view in final.players)
 
 
@@ -178,7 +181,7 @@ def play_tournament(
     games: int,
     players_per_game: int | None = None,
     rules: Rules | None = None,
-    seed: int | None = None,
+    random_state: int | None = None,
     k_factor: float = 32.0,
     k_half_life: float | None = 50.0,
     initial_rating: float = 1500.0,
@@ -221,7 +224,7 @@ def play_tournament(
         return k_factor * k_half_life / (k_half_life + games_played)
 
     def generate() -> Generator[GameRecord]:
-        rng = Random(seed)
+        rng = Random(random_state)
         elo = dict.fromkeys(names, float(initial_rating))
         played: Counter[str] = Counter()
 
@@ -278,7 +281,7 @@ def run_tournament(
     games: int,
     players_per_game: int | None = None,
     rules: Rules | None = None,
-    seed: int | None = None,
+    random_state: int | None = None,
     k_factor: float = 32.0,
     k_half_life: float | None = 50.0,
     initial_rating: float = 1500.0,
@@ -289,10 +292,10 @@ def run_tournament(
     """Play ``games`` games between named bots and rate them.
 
     Each game seats ``players_per_game`` bots (default: all of them, up to
-    ``MAX_PLAYERS``), chosen and ordered at random. ``seed`` controls seating,
-    decks, and bot seeds.
-    Each game constructs fresh bots from factories accepting a seed. Dataclass
-    bot instances are also accepted as prototypes and copied with ``fresh``
+    ``MAX_PLAYERS``), chosen and ordered at random. ``random_state`` controls
+    seating, decks, and each bot's random state.
+    Each game constructs fresh bots from factories accepting a random state.
+    Bot instances are also accepted as prototypes and copied with ``fresh``
     for each game. Factories, prototypes, and rules
     must be picklable when multiple workers are used. ``jobs=-1`` (the default)
     uses all available CPUs, up to the number of games; ``jobs=1`` runs locally.
@@ -309,7 +312,7 @@ def run_tournament(
         games=games,
         players_per_game=players_per_game,
         rules=rules,
-        seed=seed,
+        random_state=random_state,
         k_factor=k_factor,
         k_half_life=k_half_life,
         initial_rating=initial_rating,

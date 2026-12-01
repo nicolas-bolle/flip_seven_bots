@@ -149,7 +149,9 @@ def _parser(*, launch: bool) -> argparse.ArgumentParser:
             f'(default: all, up to {MAX_PLAYERS})'
         ),
     )
-    parser.add_argument('--seed', type=int, help='seed for seating, decks, and bots')
+    parser.add_argument(
+        '--random-state', type=int, help='random state for seating, decks, and bots'
+    )
     parser.add_argument(
         '--jobs',
         type=_jobs,
@@ -222,7 +224,7 @@ def _options(
         bots=bots,
         games=args.games,
         players_per_game=args.players_per_game,
-        seed=args.seed,
+        random_state=args.random_state,
         vengeance=args.vengeance or args.brutal,
         brutal=args.brutal,
         k_factor=args.k_factor,

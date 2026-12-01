@@ -31,7 +31,7 @@ _KEYS = {'kind', 'name', 'commit', 'arrays', 'params'}
 
 @dataclass(frozen=True)
 class LoadedBot:
-    """A bot loaded from a file; call it with a seed for a fresh bot per game."""
+    """A bot loaded from a file; call it with a random state for a fresh bot per game."""
 
     source: str
     """The name or path the bot was requested by."""
@@ -45,8 +45,8 @@ class LoadedBot:
     sha256: str
     """Hash of the TOML bytes followed by the NPZ bytes, if any."""
 
-    def __call__(self, seed: int | None) -> Bot:
-        return fresh(self.bot, seed)
+    def __call__(self, random_state: int | None) -> Bot:
+        return fresh(self.bot, random_state)
 
 
 def load_bot(path: str | Path) -> LoadedBot:

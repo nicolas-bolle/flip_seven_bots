@@ -9,9 +9,11 @@ from flip_seven_bots.game import Bot, Game, GameView, Move, RoundResult, Rules
 MINIMUM_BOT_TIME_SECONDS = 1
 
 
-def seeded_game(player_count: int, seed: int, *, rules: Rules | None = None) -> Game:
-    """Construct the default replayable game using a deck seed."""
-    return Game(player_count, seed=seed, rules=rules)
+def seeded_game(
+    player_count: int, random_state: int, *, rules: Rules | None = None
+) -> Game:
+    """Construct the default replayable game from a deck random state."""
+    return Game(player_count, random_state=random_state, rules=rules)
 
 
 @dataclass(frozen=True)
@@ -42,9 +44,9 @@ class Table:
     Times are in milliseconds from any monotonic clock; bots move once their
     delay has passed since the table first saw that it was their turn.
 
-    ``seed`` makes the sequence of game seeds, and so every deck, reproducible.
-    ``new_game(player_count, game_seed)`` creates each game; only the default
-    factory guarantees a game can be rebuilt from its seed and moves. Pass
+    ``random_state`` makes the sequence of game random states, and so every deck, reproducible.
+    ``new_game(player_count, game_random_state)`` creates each game; only the default
+    factory guarantees a game can be rebuilt from its random state and moves. Pass
     ``rules`` only with that factory, or configure rules in a custom factory.
     """
 
@@ -52,7 +54,7 @@ class Table:
         self,
         seats: Sequence[Seat],
         *,
-        seed: int | None = None,
+        random_state: int | None = None,
         new_game: Callable[[int, int], Game] = seeded_game,
         bot_delay_ms: int = MINIMUM_BOT_TIME_SECONDS * 1000,
         rules: Rules | None = None,
@@ -65,9 +67,9 @@ class Table:
         self.humans = tuple(
             index for index, seat in enumerate(seats) if seat.bot is None
         )
-        self.seed = seed
+        self.random_state = random_state
         self.replayable = new_game is seeded_game
-        self._random = Random(seed)
+        self._random = Random(random_state)
         self._new_game = new_game
         self._rules = rules
         self._bot_delay_ms = bot_delay_ms
@@ -100,8 +102,8 @@ class Table:
         return self._round_summary
 
     @property
-    def game_seed(self) -> int:
-        """The seed the current game was created with."""
+    def game_random_state(self) -> int:
+        """The random state the current game was created with."""
         return self._game_seed
 
     @property
@@ -142,7 +144,7 @@ class Table:
         self._bot_due = None
 
     def restart(self) -> None:
-        """Start a new game with the next generated seed and clear its move history."""
+        """Start a new game with the next generated random state and clear its move history."""
         self._game_seed = self._random.getrandbits(64)
         if self._new_game is seeded_game:
             self._game = seeded_game(

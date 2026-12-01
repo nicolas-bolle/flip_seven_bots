@@ -17,7 +17,7 @@ VENGEANCE_BUTTON = pygame.Rect(365, 135, 330, 52)
 BRUTAL_BUTTON = pygame.Rect(710, 135, 270, 52)
 GAMES_FIELD = pygame.Rect(90, 243, 180, 48)
 TABLE_FIELD = pygame.Rect(300, 243, 180, 48)
-SEED_FIELD = pygame.Rect(510, 243, 180, 48)
+RANDOM_STATE_FIELD = pygame.Rect(510, 243, 180, 48)
 JOBS_FIELD = pygame.Rect(720, 243, 180, 48)
 ADD_BUTTON = pygame.Rect(90, 800, 220, 48)
 START_BUTTON = pygame.Rect(1000, 795, 190, 56)
@@ -67,7 +67,9 @@ class TournamentSetupScene:
             'table': ''
             if defaults.players_per_game is None
             else str(defaults.players_per_game),
-            'seed': '' if defaults.seed is None else str(defaults.seed),
+            'random_state': ''
+            if defaults.random_state is None
+            else str(defaults.random_state),
             'jobs': str(defaults.jobs),
         }
         self.result: TournamentOptions | None = None
@@ -129,7 +131,7 @@ class TournamentSetupScene:
         fields = {
             'games': GAMES_FIELD,
             'table': TABLE_FIELD,
-            'seed': SEED_FIELD,
+            'random_state': RANDOM_STATE_FIELD,
             'jobs': JOBS_FIELD,
         }
         clicked = next(
@@ -188,7 +190,9 @@ class TournamentSetupScene:
             bots=bots,
             games=games,
             players_per_game=table,
-            seed=int(self.numbers['seed']) if self.numbers['seed'] else None,
+            random_state=int(self.numbers['random_state'])
+            if self.numbers['random_state']
+            else None,
             vengeance=self.vengeance,
             brutal=self.vengeance and self.brutal,
             jobs=jobs,
@@ -218,7 +222,7 @@ class TournamentSetupScene:
         labels = (
             ('games', GAMES_FIELD, 'GAMES'),
             ('table', TABLE_FIELD, 'PER GAME (BLANK = ALL)'),
-            ('seed', SEED_FIELD, 'SEED (BLANK = RANDOM)'),
+            ('random_state', RANDOM_STATE_FIELD, 'RANDOM STATE'),
             ('jobs', JOBS_FIELD, 'WORKERS (-1 = ALL)'),
         )
         for field, rect, label in labels:

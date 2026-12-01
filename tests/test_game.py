@@ -388,25 +388,30 @@ def test_match_ends_after_round_reaching_target(
 
 
 @pytest.mark.parametrize(
-    ('player_count', 'dealer', 'seed', 'message'),
+    ('player_count', 'dealer', 'random_state', 'message'),
     [
         (0, 0, None, 'player_count'),
         (MAX_PLAYERS + 1, 0, None, 'player_count'),
         (2, -1, None, 'dealer'),
         (2, 2, None, 'dealer'),
-        (2, 0, 1, 'deck or a seed'),
+        (2, 0, 1, 'deck or a random_state'),
     ],
 )
 def test_game_rejects_bad_player_count_dealer_or_seeded_stacked_deck(
-    player_count: int, dealer: int, seed: int | None, message: str
+    player_count: int, dealer: int, random_state: int | None, message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        Game(player_count, dealer=dealer, seed=seed, deck=Deck.stacked([number(1)] * 2))
+        Game(
+            player_count,
+            dealer=dealer,
+            random_state=random_state,
+            deck=Deck.stacked([number(1)] * 2),
+        )
 
 
 @pytest.mark.parametrize('seat', [-1, 2])
 def test_view_rejects_a_seat_outside_the_game(seat: int) -> None:
-    game = Game(2, seed=42)
+    game = Game(2, random_state=42)
     with pytest.raises(ValueError, match='seat'):
         game.view(seat)
 

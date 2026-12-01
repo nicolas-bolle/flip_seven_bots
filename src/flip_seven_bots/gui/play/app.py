@@ -53,7 +53,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         else:
             rules = VengeanceRules(brutal=options.brutal) if options.vengeance else None
-            table = Table(options.seats, seed=options.seed, rules=rules)
+            table = Table(options.seats, random_state=options.random_state, rules=rules)
             scene = GameScene(table, report_dir=options.bug_dir)
 
         running = True
@@ -76,7 +76,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                                 else None
                             )
                             table = Table(
-                                settings.seats, seed=options.seed, rules=rules
+                                settings.seats,
+                                random_state=options.random_state,
+                                rules=rules,
                             )
                             scene = GameScene(table, report_dir=options.bug_dir)
                     elif scene.return_to_setup:

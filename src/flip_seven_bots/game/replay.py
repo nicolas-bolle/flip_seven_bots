@@ -39,7 +39,8 @@ def replay(report: Path | str, *, moves: int | None = None) -> Game:
         )
     game = Game(
         data['players'],
-        seed=data['game_seed'],
+        # Reports written before the rename store the game's random state as game_seed.
+        random_state=data.get('game_random_state', data.get('game_seed')),
         dealer=data['starting_dealer'],
         rules=rules,
     )

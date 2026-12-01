@@ -17,7 +17,7 @@ class Options:
     """Parsed launch settings, including whether to show interactive setup."""
 
     seats: list[Seat]
-    seed: int | None
+    random_state: int | None
     bug_dir: Path
     vengeance: bool
     brutal: bool
@@ -91,9 +91,9 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
         help='add a bot name or .toml path (list names with flip7 bots)',
     )
     parser.add_argument(
-        '--seed',
+        '--random-state',
         type=int,
-        help='seed for the decks, so games can be repeated (bots stay random)',
+        help='random state for the decks, so games can be repeated (bots stay random)',
     )
     parser.add_argument(
         '--bug-dir',
@@ -125,7 +125,7 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
     )
     return Options(
         _number_duplicates(seats),
-        args.seed,
+        args.random_state,
         args.bug_dir,
         args.vengeance or args.brutal,
         args.brutal,

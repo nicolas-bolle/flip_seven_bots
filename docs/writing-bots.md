@@ -16,7 +16,7 @@ from flip_seven_bots.game import GameView, HitOrStay, Move
 
 
 class CarefulBot(Bot):
-    def __init__(self, *, threshold: int, seed: int | None = None) -> None:
+    def __init__(self, *, threshold: int, random_state: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold
@@ -45,9 +45,10 @@ The rules for a bot that can be saved, loaded, or passed to a tournament:
   each one and store it as an attribute of the same name
   (`self.threshold = threshold`), so the bot can be copied for each game,
   saved, and shown in the same form. `*args` and `**kwargs` are not allowed.
-- Every bot also accepts `seed: int | None = None`, after its parameters, even
+- Every bot also accepts `random_state: int | None = None`, after its parameters, even
   if it ignores it. A bot that uses randomness builds its own
-  `Random(seed)` from it. The seed is not a parameter and is not saved.
+  `Random(random_state)` from it. The random state is not a parameter and is not
+  saved.
 - Validate in `__init__` and raise `ValueError`; a bot holding arrays checks
   their shapes there. Keep it cheap, since it runs once per bot per game.
 - Treat parameter values as read-only: the copies made for each game share
@@ -101,8 +102,8 @@ and by a file in `bots/` is an error. To bundle a bot, add its file to
 
 ```shell
 uv run flip7 bots
-uv run flip7 compare careful-25 threshold-30 --games 100 --seed 42 --jobs 2
-uv run flip7 trace --bot careful-25 --bot random --seed 1 --step
+uv run flip7 compare careful-25 threshold-30 --games 100 --random-state 42 --jobs 2
+uv run flip7 trace --bot careful-25 --bot random --random-state 1 --step
 ```
 
 ## 4. Test it
@@ -112,7 +113,8 @@ uv run pytest tests/test_bots.py
 ```
 
 The conformance test there plays every preset in all three game modes, and
-checks that its moves are legal and that seeded games repeat exactly.
+checks that its moves are legal and that games with a fixed random state repeat
+exactly.
 Add focused tests for your strategy's own decisions; build exact situations
 with `Game(..., deck=Deck.stacked(cards))`.
 
@@ -121,10 +123,11 @@ with `Game(..., deck=Deck.stacked(cards))`.
 `run_tournament` accepts three kinds of bot:
 
 - An instance of a bot following the rules above, used only as a prototype.
-  `fresh` builds a seeded copy with the same parameters for every game.
+  `fresh` builds a copy with the same parameters and a new random state for
+  every game.
 - A `LoadedBot` from `resolve(name)` or `load_bot(path)`, which does the same
   for a bot file.
-- A factory that takes one positional seed and returns a new bot. Use this for
+- A factory that takes one positional random state and returns a new bot. Use this for
   bots whose parameters can't be read back; their instances are rejected.
 
 ```python
@@ -136,7 +139,7 @@ if __name__ == '__main__':
     bots = {f'careful {t}': CarefulBot(threshold=t) for t in range(15, 45, 5)}
     bots['baseline'] = ThresholdBot(threshold=30)
     bots['expected'] = resolve('expected')
-    result = run_tournament(bots, games=100, seed=42, jobs=2)
+    result = run_tournament(bots, games=100, random_state=42, jobs=2)
     print(result.summary)
 ```
 

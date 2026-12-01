@@ -265,7 +265,7 @@ def test_vengeance_game_completes_through_scene(brutal: bool) -> None:
             Seat('Bot 1', ThresholdBot(threshold=25)),
             Seat('Bot 2', ThresholdBot(threshold=25)),
         ],
-        seed=42,
+        random_state=42,
         rules=VengeanceRules(brutal=brutal),
         bot_delay_ms=0,
     )

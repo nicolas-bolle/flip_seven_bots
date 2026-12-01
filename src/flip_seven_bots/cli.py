@@ -44,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     trace.add_argument(
         '--seat', type=int, default=0, help='seat to inspect (default: 0)'
     )
-    trace.add_argument('--seed', type=int, default=1)
+    trace.add_argument('--random-state', type=int, default=1)
     trace.add_argument(
         '--step', action='store_true', help='wait for Enter after each decision'
     )
@@ -94,7 +94,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             parser.error(str(error))
         if not 0 <= args.seat < len(loaded):
             parser.error('--seat must identify a bot')
-        rng = Random(args.seed)
+        rng = Random(args.random_state)
         bots = [bot(rng.getrandbits(64)) for bot in loaded]
         bot = bots[args.seat]
 
@@ -121,7 +121,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             if args.vengeance or args.brutal
             else None
         )
-        result = play_game(bots, seed=args.seed, rules=rules)
+        result = play_game(bots, random_state=args.random_state, rules=rules)
         print(
             f'Winners: {result.winners}; scores: '
             + ', '.join(str(player.total_score) for player in result.players)

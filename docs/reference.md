@@ -141,7 +141,7 @@ in the window, or `--no-setup` to skip setup explicitly:
 ```shell
 uv run flip7 play --human Ann --human Ben --bot threshold-20
 uv run flip7 play --vengeance --human Ann --bot random
-uv run flip7 play --brutal --seed 7
+uv run flip7 play --brutal --random-state 7
 ```
 
 | Option | Effect |
@@ -149,7 +149,7 @@ uv run flip7 play --brutal --seed 7
 | `--human NAME` | Add a human player |
 | `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)) |
 | `--vengeance`, `--brutal` | Choose the game mode |
-| `--seed N` | Make the decks repeatable (bots keep their own randomness) |
+| `--random-state N` | Make the decks repeatable (bots keep their own randomness) |
 | `--bug-dir PATH` | Folder for bug and crash reports (default `bug_reports`) |
 | `--setup`, `--no-setup` | Show or skip the setup screen explicitly |
 
@@ -166,8 +166,8 @@ from flip_seven_bots.game import VengeanceRules
 from flip_seven_bots.simulation import play_game
 
 result = play_game(
-    [ThresholdBot(threshold=30), RandomBot(seed=1), ThresholdBot(threshold=40)],
-    seed=123,  # deck seed; independent of the bots' seeds
+    [ThresholdBot(threshold=30), RandomBot(random_state=1), ThresholdBot(threshold=40)],
+    random_state=123,  # for the deck; independent of the bots' random states
     rules=VengeanceRules(),  # omit for the base game
 )
 print(result.winners)
@@ -182,7 +182,9 @@ from flip_seven_bots.bots import ThresholdBot
 from flip_seven_bots.game import Game
 
 game = Game(
-    3, seed=123, bots=[None, ThresholdBot(threshold=25), ThresholdBot(threshold=30)]
+    3,
+    random_state=123,
+    bots=[None, ThresholdBot(threshold=25), ThresholdBot(threshold=30)],
 )
 game.play_bots()  # bots decide until a human (seat 0) must, or the game ends
 print(game.decision)  # for example HitOrStay(player=0, can_stay=True)
@@ -290,8 +292,8 @@ from flip_seven_bots.game import Card, CardType, ChooseTarget, GameView, HitOrSt
 
 
 class MyBot(Bot):
-    def __init__(self, seed: int | None = None):
-        self.rng = Random(seed)
+    def __init__(self, *, random_state: int | None = None) -> None:
+        self.rng = Random(random_state)
 
     def choose(self, view: GameView) -> Move:
         decision = view.decision
@@ -375,7 +377,7 @@ seats a number of bots (default: all of them, up to the 10-player limit in
 
 ```shell
 uv run flip7 tournament --bot random --bot careful=threshold-40 \
-    --bot expected --games 200 --players-per-game 3 --seed 1 --output results
+    --bot expected --games 200 --players-per-game 3 --random-state 1 --output results
 ```
 
 This shows a progress bar, prints the summary with each rating's 95% interval,
@@ -386,7 +388,7 @@ and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
 | `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Random, Threshold 20, Threshold 30, Threshold 40, and Expected value |
 | `--games N` | Number of games (default 500) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
-| `--seed N` | Seed for seating, decks, and bots |
+| `--random-state N` | Random state for seating, decks, and bots |
 | `--jobs N` | Number of game workers for parallelization (default -1: all available CPUs; use 1 for no parallelization) |
 | `--gui` | Use the tournament window even when options are given |
 | `--setup`, `--no-setup` | Show or skip setup explicitly (with `--gui`) |
@@ -403,7 +405,7 @@ uv run flip7 tournament
 
 The window defaults to 500 games with Random, Threshold 20, Threshold 30,
 Threshold 40, and Expected value. The setup screen lets you choose the game
-mode, number of games, players per game, seed, workers, and up to ten bots;
+mode, number of games, players per game, random state, workers, and up to ten bots;
 click a bot to cycle through the available names. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead
 of starting immediately, use `--gui --setup` with your options.
@@ -427,12 +429,12 @@ from flip_seven_bots.tournament import run_tournament
 
 result = run_tournament(
     {
-        'random': RandomBot(seed=1),
+        'random': RandomBot(random_state=1),
         't25': ThresholdBot(threshold=25),
         'ev': ExpectedValueBot(),
     },
     games=100,
-    seed=0,
+    random_state=0,
 )
 print(result.summary)  # games, wins, win_rate, mean_place, mean_score,
 # rating, rating_low, rating_high, elo
@@ -447,14 +449,14 @@ In the Elo chart, each bot's final rating is a dotted line inside a shaded band
 for its interval; click a bot in the legend to hide or show all three.
 
 `run_tournament` takes the same settings as the command line:
-`players_per_game`, `rules`, `seed`, `jobs`, `k_factor`, `k_half_life`, and
+`players_per_game`, `rules`, `random_state`, `jobs`, `k_factor`, `k_half_life`, and
 `initial_rating`, plus `confidence` (default 0.95) for the rating intervals. A
 progress bar shows the current leader; pass `progress=False` to hide it.
 
-The tournament creates a fresh bot for every game, seeded from the tournament
-seed. Pass bots that store each `__init__` argument as a same-named attribute
+The tournament creates a fresh bot for every game, with a random state drawn
+from the tournament's `random_state`. Pass bots that store each `__init__` argument as a same-named attribute
 as instances, which serve only as prototypes for `fresh`; bot files as a `LoadedBot` from `resolve` or
-`load_bot`; and other bots as factories taking a seed (see
+`load_bot`; and other bots as factories taking a random state (see
 [Write and test a bot](writing-bots.md#experiment-from-python)).
 
 `play_tournament` takes the same settings but returns an iterator yielding a

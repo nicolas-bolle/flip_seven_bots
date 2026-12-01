@@ -112,7 +112,7 @@ def test_run_prints_progress_and_summary_and_saves_results(
                 'mine=threshold-30',
                 '--games',
                 '3',
-                '--seed',
+                '--random-state',
                 '1',
                 '--output',
                 str(tmp_path / 'out'),
@@ -128,7 +128,7 @@ def test_run_prints_progress_and_summary_and_saves_results(
     summary = pd.read_csv(tmp_path / 'out' / 'summary.csv', index_col='player')
     assert len(games) == 6 and len(summary) == 2
     settings = json.loads((tmp_path / 'out' / 'settings.json').read_text())
-    assert settings['seed'] == 1 and settings['games_played'] == 3
+    assert settings['random_state'] == 1 and settings['games_played'] == 3
     assert settings['bots'] == {
         'Threshold 20': {
             'source': 'threshold-20',
@@ -145,7 +145,7 @@ def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
     bots = {'a': ThresholdBot(threshold=10), 'b': ThresholdBot(threshold=30)}
     with pytest.raises(ValueError, match='games'):
         play_tournament(bots, games=0)
-    records = play_tournament(bots, games=3, seed=4)
+    records = play_tournament(bots, games=3, random_state=4)
     first = next(records)
     assert first.game == 1 and sorted(first.players) == ['a', 'b']
     rest = list(records)
@@ -155,7 +155,7 @@ def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
     direct = run_tournament(
         {'a': ThresholdBot(threshold=10), 'b': ThresholdBot(threshold=30)},
         games=3,
-        seed=4,
+        random_state=4,
         progress=False,
     )
     pd.testing.assert_frame_equal(rebuilt.games, direct.games)
@@ -163,7 +163,7 @@ def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
 
 
 def test_rating_options_reach_the_tournament() -> None:
-    options = parse_options(['--games', '9', '--constant-k', '--seed', '2'])
+    options = parse_options(['--games', '9', '--constant-k', '--random-state', '2'])
     assert options.k_half_life is None
     assert options.describe() == '5 bots, 9 games of 5 players, Flip 7'
     assert parse_options(['--k-half-life', '20']).k_half_life == 20
@@ -209,8 +209,8 @@ def test_bots_command_lists_presets_and_user_bots(
 def test_saved_settings_describe_bot_instances_and_factories(tmp_path: Path) -> None:
     from flip_seven_bots.tournament.cli import save_results
 
-    def factory(seed: int | None) -> RandomBot:
-        return RandomBot(seed=seed)
+    def factory(random_state: int | None) -> RandomBot:
+        return RandomBot(random_state=random_state)
 
     options = replace(
         parse_options(['--games', '1', '--jobs', '1']),
@@ -225,7 +225,7 @@ def test_saved_settings_describe_bot_instances_and_factories(tmp_path: Path) -> 
 def test_trace_reports_seeded_bot_decisions(capsys: pytest.CaptureFixture[str]) -> None:
     from flip_seven_bots.cli import main
 
-    args = ['trace', '--bot', 'threshold-20', '--bot', 'random', '--seed', '7']
+    args = ['trace', '--bot', 'threshold-20', '--bot', 'random', '--random-state', '7']
     main(args)
     first = capsys.readouterr().out
     main(args)

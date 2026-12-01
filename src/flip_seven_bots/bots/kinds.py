@@ -18,7 +18,7 @@ def register(key: str, bot_type: type[Bot]) -> None:
     """Let bot files name ``bot_type`` as ``kind = "key"``.
 
     Every ``__init__`` argument of ``bot_type`` must be keyword-only, including
-    ``seed``. The others are parameters and need an annotation of a supported
+    ``random_state``. The others are parameters and need an annotation of a supported
     type.
     """
     if not _KEY.fullmatch(key):

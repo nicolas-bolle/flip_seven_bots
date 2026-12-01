@@ -21,7 +21,7 @@ class Game:
     ``VengeanceRules`` to select the alternate game.
 
     ``player_count`` must be between one and ``MAX_PLAYERS`` and ``dealer``
-    must identify a seat. ``seed`` controls the shuffled deck; alternatively,
+    must identify a seat. ``random_state`` controls the shuffled deck; alternatively,
     pass a prepared ``deck`` (but not both). ``bots`` gives one bot, or
     ``None`` for a human, per seat; they are kept here, not in the state. Initial dealing occurs during
     construction and may itself stop at an action-card decision.
@@ -33,12 +33,12 @@ class Game:
         *,
         rules: Rules | None = None,
         deck: Deck | None = None,
-        seed: int | None = None,
+        random_state: int | None = None,
         dealer: int = 0,
         bots: Sequence[Bot | None] | None = None,
     ):
-        if deck is not None and seed is not None:
-            raise ValueError('pass either a deck or a seed, not both')
+        if deck is not None and random_state is not None:
+            raise ValueError('pass either a deck or a random_state, not both')
         if bots is not None and len(bots) != player_count:
             raise ValueError('pass one bot (or None) per seat')
         self._bots: tuple[Bot | None, ...] = (
@@ -46,7 +46,7 @@ class Game:
         )
         self._rules = rules if rules is not None else Rules()
         if deck is None:
-            deck = Deck(self._rules.build_deck(), Random(seed))
+            deck = Deck(self._rules.build_deck(), Random(random_state))
         self._deck = deck
         self._state = self._rules.new_state(
             player_count, dealer=dealer, draw_pile=deck.remaining

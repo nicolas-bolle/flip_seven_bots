@@ -8,7 +8,7 @@ from flip_seven_bots.gui.play.options import MAX_PLAYERS, parse_options
 
 def test_no_options_gives_the_default_table() -> None:
     options = parse_options([])
-    assert options.seed is None
+    assert options.random_state is None
     assert options.bug_dir == Path('bug_reports')
     seats = options.seats
     assert [seat.name for seat in seats] == ['Human', 'Threshold 30', 'Expected value']
@@ -78,14 +78,16 @@ def test_invalid_options_are_rejected(argv: list[str]) -> None:
 
 
 def test_seed_and_bug_folder_can_be_set() -> None:
-    options = parse_options(['--seed', '7', '--bug-dir', 'reports/flip'])
-    assert options.seed == 7
+    options = parse_options(['--random-state', '7', '--bug-dir', 'reports/flip'])
+    assert options.random_state == 7
     assert options.bug_dir == Path('reports/flip')
     assert not options.show_setup
 
 
 def test_setup_flags_override_the_options_given_default() -> None:
-    options = parse_options(['--setup', '--bot', 'rival=threshold-20', '--seed', '7'])
+    options = parse_options(
+        ['--setup', '--bot', 'rival=threshold-20', '--random-state', '7']
+    )
     assert options.show_setup
     assert options.seats[0].name == 'rival'
     assert options.seats[0].source == 'threshold-20'

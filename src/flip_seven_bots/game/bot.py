@@ -30,7 +30,7 @@ class Bot(ABC):
         """Called with the finished game; does nothing by default."""
 
     def __repr__(self) -> str:
-        """The class and its ``__init__`` arguments other than ``seed``.
+        """The class and its ``__init__`` arguments other than ``random_state``.
 
         Falls back to the default representation unless every argument is
         stored as an attribute of the same name.
@@ -38,7 +38,7 @@ class Bot(ABC):
         names = [
             parameter.name
             for parameter in signature(type(self)).parameters.values()
-            if parameter.name != 'seed'
+            if parameter.name != 'random_state'
             and parameter.kind not in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD)
         ]
         if not all(hasattr(self, name) for name in names):

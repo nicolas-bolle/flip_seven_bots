@@ -24,10 +24,10 @@ from .policies import (
 
 
 class RandomBot(Bot):
-    """Choose uniformly among legal moves, using an independent random seed."""
+    """Choose uniformly among legal moves, using its own random state."""
 
-    def __init__(self, *, seed: int | None = None) -> None:
-        self._random = Random(seed)
+    def __init__(self, *, random_state: int | None = None) -> None:
+        self._random = Random(random_state)
 
     def choose(self, view: GameView) -> Move:
         """Choose a legal move at random; reject views without choices."""
@@ -41,7 +41,7 @@ class ThresholdBot(Bot):
     and the Flip 7 bonus, choose the first legal move.
     """
 
-    def __init__(self, *, threshold: int, seed: int | None = None) -> None:
+    def __init__(self, *, threshold: int, random_state: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold
@@ -68,7 +68,7 @@ class ExpectedValueBot(Bot):
     and card and bonus choices take the first legal move.
     """
 
-    def __init__(self, *, seed: int | None = None) -> None:
+    def __init__(self, *, random_state: int | None = None) -> None:
         pass
 
     def choose(self, view: GameView) -> Move:

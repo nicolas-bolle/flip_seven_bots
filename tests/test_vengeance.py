@@ -426,7 +426,7 @@ def test_brutal_mode_can_keep_flip_seven_bonus() -> None:
 
 @pytest.mark.parametrize('brutal', [False, True])
 def test_seeded_vengeance_game_finishes_with_a_winner(brutal: bool) -> None:
-    game = Game(3, seed=42, rules=VengeanceRules(brutal=brutal))
+    game = Game(3, random_state=42, rules=VengeanceRules(brutal=brutal))
     rng = Random(0)
     for _ in range(100_000):
         decision = game.decision
@@ -446,7 +446,7 @@ def test_seeded_vengeance_game_finishes_with_a_winner(brutal: bool) -> None:
 @pytest.mark.parametrize('brutal', [False, True])
 def test_vengeance_card_conservation_through_a_game(brutal: bool) -> None:
     rules = VengeanceRules(brutal=brutal)
-    game = Game(3, seed=7, rules=rules)
+    game = Game(3, random_state=7, rules=rules)
     rng = Random(0)
     expected = Counter(rules.build_deck())
     for _ in range(10_000):

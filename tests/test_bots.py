@@ -46,7 +46,7 @@ def test_preset_bots_play_legal_reproducible_games(name: str, mode: str) -> None
     )
 
     def play() -> list[Move]:
-        game = Game(2, seed=13, rules=rules)
+        game = Game(2, random_state=13, rules=rules)
         bots = [config(1), config(2)]
         moves: list[Move] = []
         while not game.is_finished:
@@ -81,11 +81,11 @@ def flip_three_for_seat_one(*rest: Card) -> GameView:
 
 
 def test_random_bot_selects_legal_moves_reproducibly() -> None:
-    game = Game(3, seed=10)
+    game = Game(3, random_state=10)
     assert game.current_player is not None
     view = game.view(game.current_player)
-    first = RandomBot(seed=42)
-    second = RandomBot(seed=42)
+    first = RandomBot(random_state=42)
+    second = RandomBot(random_state=42)
 
     first_choices = [first.choose(view) for _ in range(10)]
     assert all(move in view.legal_moves for move in first_choices)
@@ -128,7 +128,7 @@ def test_bots_reject_views_whose_seat_is_not_deciding(
 
 
 class WeightsBot(Bot):
-    def __init__(self, *, weights: np.ndarray, seed: int | None = None) -> None:
+    def __init__(self, *, weights: np.ndarray, random_state: int | None = None) -> None:
         self.weights = weights
 
     def choose(self, view: GameView) -> Move:
@@ -142,7 +142,7 @@ def test_fresh_bot_shares_parameters_and_reseeds_game_state() -> None:
     assert copy is not prototype and isinstance(copy, WeightsBot)
     assert copy.weights is weights
 
-    reseeded = fresh(RandomBot(seed=9), 1)
+    reseeded = fresh(RandomBot(random_state=9), 1)
     assert isinstance(reseeded, RandomBot)
     assert reseeded._random.random() == Random(1).random()
 
@@ -153,7 +153,7 @@ def test_fresh_rejects_bots_that_cannot_be_rebuilt() -> None:
             super().__init__(threshold=30)
 
     class Unstored(ThresholdBot):
-        def __init__(self, *, limit: int, seed: int | None = None) -> None:
+        def __init__(self, *, limit: int, random_state: int | None = None) -> None:
             super().__init__(threshold=limit)
 
     class Variadic(ThresholdBot):
@@ -161,14 +161,14 @@ def test_fresh_rejects_bots_that_cannot_be_rebuilt() -> None:
             super().__init__(threshold=args[0])
 
     class Positional(ThresholdBot):
-        def __init__(self, threshold: int, *, seed: int | None = None) -> None:
+        def __init__(self, threshold: int, *, random_state: int | None = None) -> None:
             super().__init__(threshold=threshold)
 
     with pytest.raises(TypeError, match=r"store its parameter 'limit' as self\.limit"):
         fresh(Unstored(limit=3), 1)
     with pytest.raises(TypeError, match=r'must name each parameter, not take \*args'):
         fresh(Variadic(3), 1)
-    with pytest.raises(TypeError, match='must accept seed'):
+    with pytest.raises(TypeError, match='must accept random_state'):
         fresh(Unseeded(), 1)
     with pytest.raises(TypeError, match="'threshold' as a keyword-only argument"):
         fresh(Positional(3), 1)

@@ -30,7 +30,7 @@ def save_results(
             'games_requested': options.games,
             'games_played': int(result.games['game'].nunique()),
             'players_per_game': options.players_per_game,
-            'seed': options.seed,
+            'random_state': options.random_state,
             'vengeance': options.vengeance,
             'brutal': options.brutal,
             'k_factor': options.k_factor,

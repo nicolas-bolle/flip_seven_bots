@@ -28,7 +28,7 @@ class NetBot(Bot):
         scale: float,
         layers: tuple[int, ...],
         weights: np.ndarray,
-        seed: int | None = None,
+        random_state: int | None = None,
     ) -> None:
         if weights.shape != layers:
             raise ValueError(f'weights must have shape {layers}')
@@ -181,12 +181,14 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(kinds, '_KINDS', dict(kinds._KINDS))
 
     class Listed(ThresholdBot):
-        def __init__(self, *, threshold: int, extra: list[int], seed: None) -> None:
+        def __init__(
+            self, *, threshold: int, extra: list[int], random_state: None
+        ) -> None:
             super().__init__(threshold=threshold)
             self.extra = extra
 
     class Unannotated(ThresholdBot):
-        def __init__(self, *, threshold, seed: None) -> None:
+        def __init__(self, *, threshold, random_state: None) -> None:
             super().__init__(threshold=threshold)
 
     class Unseeded(ThresholdBot):
@@ -194,7 +196,7 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
             super().__init__(threshold=threshold)
 
     class Positional(ThresholdBot):
-        def __init__(self, threshold: int, *, seed: None = None) -> None:
+        def __init__(self, threshold: int, *, random_state: None = None) -> None:
             super().__init__(threshold=threshold)
 
     class Variadic(ThresholdBot):
@@ -211,7 +213,7 @@ def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) 
         kinds.register('unannotated', Unannotated)
     with pytest.raises(ValueError, match='must name each parameter'):
         kinds.register('variadic', Variadic)
-    with pytest.raises(ValueError, match='must accept seed'):
+    with pytest.raises(ValueError, match='must accept random_state'):
         kinds.register('unseeded', Unseeded)
     with pytest.raises(ValueError, match="'threshold' as a keyword-only argument"):
         kinds.register('positional', Positional)
@@ -284,7 +286,9 @@ def test_resolve_rejects_unknown_blank_and_duplicate_names(
 
 def test_tournament_from_bot_files_matches_one_from_instances() -> None:
     def play(bots: dict[str, Bot | LoadedBot]) -> pd.DataFrame:
-        return run_tournament(bots, games=4, seed=9, progress=False, jobs=1).games
+        return run_tournament(
+            bots, games=4, random_state=9, progress=False, jobs=1
+        ).games
 
     from_files = play({name: resolve(name) for name in PRESETS})
     from_instances = play(

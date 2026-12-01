@@ -29,7 +29,7 @@ class TournamentOptions:
     bots: Mapping[str, Bot | BotFactory]
     games: int
     players_per_game: int | None
-    seed: int | None
+    random_state: int | None
     vengeance: bool
     brutal: bool
     k_factor: float
@@ -71,7 +71,7 @@ class TournamentOptions:
             'games': self.games,
             'players_per_game': self.players_per_game,
             'rules': self.rules,
-            'seed': self.seed,
+            'random_state': self.random_state,
             'k_factor': self.k_factor,
             'k_half_life': self.k_half_life,
             'initial_rating': self.initial_rating,
