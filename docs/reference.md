@@ -29,7 +29,7 @@ in the window. Run every command with `uv run`; each accepts `--help`. The
 | Package | Contents |
 | --- | --- |
 | `flip_seven_bots.game` | Headless rules engine: `Game`, `GameView`, `Rules`, `VengeanceRules`, the `Bot` interface, cards, moves, and decisions; `game.replay` rebuilds reported games |
-| `flip_seven_bots.bots` | The included bots, reusable `policies` and `rollouts`, and the bot `registry`; re-exports `Bot` |
+| `flip_seven_bots.bots` | The included bots, reusable `policies` and `rollouts`, bot `kinds`, and bot files (`save_bot`, `load_bot`, `resolve`); re-exports `Bot` |
 | `flip_seven_bots.simulation` | `play_game` and `run` for playing bots against each other |
 | `flip_seven_bots.tournament` | Tournaments, ratings, saved results, and tournament option parsing |
 | `flip_seven_bots.gui` | Pygame windows: `play`, `tournament`, and shared components in `common` |
@@ -84,13 +84,18 @@ Rules notes:
 
 ## Included bots
 
-| Bot | Spec (command line and setup screens) | Strategy |
-| --- | --- | --- |
-| `RandomBot` | `random` | Picks a random legal move |
-| `ThresholdBot` | `threshold:SCORE` | Hits until its round score reaches the threshold |
-| `ExpectedValueBot` | `expected` | Hits only if one more card is expected to raise its round score |
+| Bot | Kind | Presets (command line and setup screens) | Strategy |
+| --- | --- | --- | --- |
+| `RandomBot` | `random` | `random` | Picks a random legal move |
+| `ThresholdBot` | `threshold` | `threshold-20`, `threshold-30`, `threshold-40` | Hits until its round score reaches the threshold |
+| `ExpectedValueBot` | `expected` | `expected` | Hits only if one more card is expected to raise its round score |
+| `EVWithBonus` | `ev-bonus` | `ev-bonus` | Like `ExpectedValueBot`, but adds `value_n` to each non-busting hit outcome that leaves it holding `n` number cards |
 
-All of them support every decision in every game mode.
+All of them support every decision in every game mode. The command line and
+setup screens take a bot by name or by the path of a bot file; `flip7 bots`
+lists the names. For another threshold, save a bot file (see
+[Write and test a bot](writing-bots.md#2-register-it-and-save-a-bot-file)) or
+use `ThresholdBot(threshold=score)` from Python.
 
 ## Playing games
 
@@ -101,9 +106,10 @@ uv run flip7 play
 ```
 
 The setup screen starts with a player named Human, a bot that stays at 30 points, and
-an expected value bot. Choose the game mode, edit player names and types, add
-or remove seats (up to ten), then press Start. Click a name or value to edit
-it; Ctrl+A clears the field.
+an expected value bot. Choose the game mode, edit player names, click a
+player's bot to cycle through Human and the available bots, add or remove
+seats (up to ten), then press Start. Click a name to edit it; Ctrl+A clears
+the field.
 
 During play:
 
@@ -134,17 +140,17 @@ starts the game immediately. Use `--setup` to configure the supplied settings
 in the window, or `--no-setup` to skip setup explicitly:
 
 ```shell
-uv run flip7 play --human Ann --human Ben --bot threshold:25
+uv run flip7 play --human Ann --human Ben --bot threshold-20
 uv run flip7 play --vengeance --human Ann --bot random
-uv run flip7 play --brutal --seed 7
+uv run flip7 play --brutal --random-state 7
 ```
 
 | Option | Effect |
 | --- | --- |
 | `--human NAME` | Add a human player |
-| `--bot KIND` | Add a bot (see [Included bots](#included-bots)) |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)) |
 | `--vengeance`, `--brutal` | Choose the game mode |
-| `--seed N` | Make the decks repeatable (bots keep their own randomness) |
+| `--random-state N` | Make the decks repeatable (bots keep their own randomness) |
 | `--bug-dir PATH` | Folder for bug and crash reports (default `bug_reports`) |
 | `--setup`, `--no-setup` | Show or skip the setup screen explicitly |
 
@@ -161,8 +167,8 @@ from flip_seven_bots.game import VengeanceRules
 from flip_seven_bots.simulation import play_game
 
 result = play_game(
-    [ThresholdBot(30), RandomBot(seed=1), ThresholdBot(40)],
-    seed=123,  # deck seed; independent of the bots' seeds
+    [ThresholdBot(threshold=30), RandomBot(random_state=1), ThresholdBot(threshold=40)],
+    random_state=123,  # for the deck; independent of the bots' random states
     rules=VengeanceRules(),  # omit for the base game
 )
 print(result.winners)
@@ -176,7 +182,11 @@ or `None` for a human:
 from flip_seven_bots.bots import ThresholdBot
 from flip_seven_bots.game import Game
 
-game = Game(3, seed=123, bots=[None, ThresholdBot(25), ThresholdBot(30)])
+game = Game(
+    3,
+    random_state=123,
+    bots=[None, ThresholdBot(threshold=25), ThresholdBot(threshold=30)],
+)
 game.play_bots()  # bots decide until a human (seat 0) must, or the game ends
 print(game.decision)  # for example HitOrStay(player=0, can_stay=True)
 game.apply(game.legal_moves[0])  # seat 0's move
@@ -283,8 +293,8 @@ from flip_seven_bots.game import Card, CardType, ChooseTarget, GameView, HitOrSt
 
 
 class MyBot(Bot):
-    def __init__(self, seed: int | None = None):
-        self.rng = Random(seed)
+    def __init__(self, *, random_state: int | None = None) -> None:
+        self.rng = Random(random_state)
 
     def choose(self, view: GameView) -> Move:
         decision = view.decision
@@ -293,7 +303,7 @@ class MyBot(Bot):
                 return policies.stay_at_threshold(view, decision, 25)
             case ChooseTarget(card=Card(kind=CardType.FLIP_THREE)):
                 return rollouts.best_move(
-                    view, ThresholdBot(25), samples=50, rng=self.rng
+                    view, ThresholdBot(threshold=25), samples=50, rng=self.rng
                 )
             case ChooseTarget():
                 return policies.prefer_opponent(decision)
@@ -331,7 +341,9 @@ stays; compare `view.round_number` with its value from before the move.
 
 `ExpectedValueBot` hits only when the expected round score after one more card,
 averaged over `next_cards()` and scored by the rules, beats its current score
-(`policies.expected_hit_score`). For any decision, `rollouts.best_move` instead
+(`policies.expected_hit_score`). `EVWithBonus` passes its `value_1` to
+`value_6` as that function's `bonuses`, adding `value_n` to each outcome that
+leaves it, not busted, holding `n` number cards, more than before. For any decision, `rollouts.best_move` instead
 pins one imagined deck per sample, plays each move to the end of the round, and
 picks the move with the best average margin over the leading opponent. Every
 move is evaluated on the same decks. The example bot above uses it for Flip
@@ -367,8 +379,8 @@ seats a number of bots (default: all of them, up to the 10-player limit in
 ### From the command line
 
 ```shell
-uv run flip7 tournament --bot random --bot careful=threshold:40 \
-    --bot expected --games 200 --players-per-game 3 --seed 1 --output results
+uv run flip7 tournament --bot random --bot careful=threshold-40 \
+    --bot expected --games 200 --players-per-game 3 --random-state 1 --output results
 ```
 
 This shows a progress bar, prints the summary with each rating's 95% interval,
@@ -376,10 +388,10 @@ and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
 
 | Option | Effect |
 | --- | --- |
-| `--bot [NAME=]KIND` | Add a bot (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Random, Threshold 20, Threshold 30, Threshold 40, and Expected value |
-| `--games N` | Number of games (default 500) |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and EV With Bonus |
+| `--games N` | Number of games (default 1000) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
-| `--seed N` | Seed for seating, decks, and bots |
+| `--random-state N` | Random state for seating, decks, and bots |
 | `--jobs N` | Number of game workers for parallelization (default -1: all available CPUs; use 1 for no parallelization) |
 | `--gui` | Use the tournament window even when options are given |
 | `--setup`, `--no-setup` | Show or skip setup explicitly (with `--gui`) |
@@ -394,9 +406,10 @@ and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
 uv run flip7 tournament
 ```
 
-The window defaults to 500 games with Random, Threshold 20, Threshold 30,
-Threshold 40, and Expected value. The setup screen lets you choose the game
-mode, number of games, players per game, seed, workers, and up to ten bots. Tournament
+The window defaults to 1000 games with Threshold 20, Threshold 30, Expected
+value, and EV With Bonus. The setup screen lets you choose the game
+mode, number of games, players per game, random state, workers, and up to ten bots;
+click a bot to cycle through the available names. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead
 of starting immediately, use `--gui --setup` with your options.
 
@@ -418,9 +431,13 @@ from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
 from flip_seven_bots.tournament import run_tournament
 
 result = run_tournament(
-    {'random': RandomBot(1), 't25': ThresholdBot(25), 'ev': ExpectedValueBot()},
+    {
+        'random': RandomBot(random_state=1),
+        't25': ThresholdBot(threshold=25),
+        'ev': ExpectedValueBot(),
+    },
     games=100,
-    seed=0,
+    random_state=0,
 )
 print(result.summary)  # games, wins, win_rate, mean_place, mean_score,
 # rating, rating_low, rating_high, elo
@@ -435,13 +452,14 @@ In the Elo chart, each bot's final rating is a dotted line inside a shaded band
 for its interval; click a bot in the legend to hide or show all three.
 
 `run_tournament` takes the same settings as the command line:
-`players_per_game`, `rules`, `seed`, `jobs`, `k_factor`, `k_half_life`, and
+`players_per_game`, `rules`, `random_state`, `jobs`, `k_factor`, `k_half_life`, and
 `initial_rating`, plus `confidence` (default 0.95) for the rating intervals. A
 progress bar shows the current leader; pass `progress=False` to hide it.
 
-The tournament creates a fresh bot for every game, seeded from the tournament
-seed. Pass registered bots as instances, which serve only as configurations,
-and other bots as factories taking a seed (see
+The tournament creates a fresh bot for every game, with a random state drawn
+from the tournament's `random_state`. Pass bots that store each `__init__` argument as a same-named attribute
+as instances, which serve only as prototypes for `fresh`; bot files as a `LoadedBot` from `resolve` or
+`load_bot`; and other bots as factories taking a random state (see
 [Write and test a bot](writing-bots.md#experiment-from-python)).
 
 `play_tournament` takes the same settings but returns an iterator yielding a

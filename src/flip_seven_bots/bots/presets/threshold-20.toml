@@ -1,0 +1,5 @@
+kind = "threshold"
+name = "Threshold 20"
+
+[params]
+threshold = 20

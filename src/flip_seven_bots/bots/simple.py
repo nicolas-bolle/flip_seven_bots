@@ -24,10 +24,10 @@ from .policies import (
 
 
 class RandomBot(Bot):
-    """Choose uniformly among legal moves, using an independent random seed."""
+    """Choose uniformly among legal moves, using its own random state."""
 
-    def __init__(self, seed: int | None = None):
-        self._random = Random(seed)
+    def __init__(self, *, random_state: int | None = None) -> None:
+        self._random = Random(random_state)
 
     def choose(self, view: GameView) -> Move:
         """Choose a legal move at random; reject views without choices."""
@@ -41,7 +41,7 @@ class ThresholdBot(Bot):
     and the Flip 7 bonus, choose the first legal move.
     """
 
-    def __init__(self, threshold: int):
+    def __init__(self, *, threshold: int, random_state: int | None = None) -> None:
         if threshold < 0:
             raise ValueError('threshold must not be negative')
         self.threshold = threshold
@@ -68,12 +68,63 @@ class ExpectedValueBot(Bot):
     and card and bonus choices take the first legal move.
     """
 
+    def __init__(self, *, random_state: int | None = None) -> None:
+        pass
+
     def choose(self, view: GameView) -> Move:
         """Compare expected scores for hit/stay; use simple rules for card effects."""
         decision = _own_decision(view)
         match decision:
             case HitOrStay():
                 return maximize_expected_score(view, decision)
+            case ChooseTarget():
+                return prefer_opponent(decision)
+            case ChooseCard() | FlipSevenBonus():
+                return first_legal(view)
+            case _:
+                assert_never(decision)
+
+
+class EVWithBonus(Bot):
+    """Like ``ExpectedValueBot``, but values holding more number cards.
+
+    ``value_n`` is added to each outcome of a hit that leaves the bot, not
+    busted, holding ``n`` number cards (more than before the hit). The bonus
+    only steers the hit-or-stay choice; it is not part of the score.
+    """
+
+    def __init__(
+        self,
+        *,
+        value_1: float,
+        value_2: float,
+        value_3: float,
+        value_4: float,
+        value_5: float,
+        value_6: float,
+        random_state: int | None = None,
+    ) -> None:
+        self.value_1 = value_1
+        self.value_2 = value_2
+        self.value_3 = value_3
+        self.value_4 = value_4
+        self.value_5 = value_5
+        self.value_6 = value_6
+
+    def choose(self, view: GameView) -> Move:
+        """Compare bonus-adjusted expected scores for hit/stay; use simple rules otherwise."""
+        decision = _own_decision(view)
+        match decision:
+            case HitOrStay():
+                bonuses = (
+                    self.value_1,
+                    self.value_2,
+                    self.value_3,
+                    self.value_4,
+                    self.value_5,
+                    self.value_6,
+                )
+                return maximize_expected_score(view, decision, bonuses)
             case ChooseTarget():
                 return prefer_opponent(decision)
             case ChooseCard() | FlipSevenBonus():

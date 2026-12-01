@@ -11,14 +11,14 @@ the lookahead tools in full.
 Add a module such as `src/flip_seven_bots/bots/careful.py`:
 
 ```python
-from flip_seven_bots.bots import Bot, policies
-from flip_seven_bots.bots.registry import BotKind, Parameter, register
+from flip_seven_bots.bots import Bot, kinds, policies
 from flip_seven_bots.game import GameView, HitOrStay, Move
 
 
 class CarefulBot(Bot):
-    def __init__(self, *, seed: int | None, threshold: int):
-        # A bot that uses randomness should create its own Random(seed).
+    def __init__(self, *, threshold: int, random_state: int | None = None) -> None:
+        if threshold < 0:
+            raise ValueError('threshold must not be negative')
         self.threshold = threshold
 
     def choose(self, view: GameView) -> Move:
@@ -28,15 +28,7 @@ class CarefulBot(Bot):
         return policies.first_legal(view)
 
 
-register(
-    BotKind(
-        key='careful',
-        bot_type=CarefulBot,
-        parameters=(Parameter('threshold', int),),
-        constructor=CarefulBot,
-        display_name='Careful bot',
-    )
-)
+kinds.register('careful', CarefulBot)
 ```
 
 `view.decision` says what is being decided: hit or stay, a target for an
@@ -46,39 +38,72 @@ structure is to match on it and hand each case to a function from
 `bots.policies` (simple rules) or `bots.rollouts` (simulation); see
 [Building a bot](reference.md#building-a-bot).
 
-## 2. Register it
+The rules for a bot that can be saved, loaded, or passed to a tournament:
 
-Import the module from `src/flip_seven_bots/bots/__init__.py` so registration
-runs when the package loads:
+- Each `__init__` argument is a parameter and must be keyword-only (declared
+  after `*`), so bots are always built as `CarefulBot(threshold=25)`. Annotate
+  each one and store it as an attribute of the same name
+  (`self.threshold = threshold`), so the bot can be copied for each game,
+  saved, and shown in the same form. `*args` and `**kwargs` are not allowed.
+- Every bot also accepts `random_state: int | None = None`, after its parameters, even
+  if it ignores it. A bot that uses randomness builds its own
+  `Random(random_state)` from it. The random state is not a parameter and is not
+  saved.
+- Validate in `__init__` and raise `ValueError`; a bot holding arrays checks
+  their shapes there. Keep it cheap, since it runs once per bot per game.
+- Treat parameter values as read-only: the copies made for each game share
+  them.
+
+Parameters may be `int`, `float`, `bool`, `str`, a `tuple[T, ...]` of one of
+those, or `np.ndarray`. Registration rejects any other type.
+
+## 2. Register it and save a bot file
+
+Import the module at the end of `src/flip_seven_bots/bots/__init__.py` so
+registration runs when the package loads:
 
 ```python
 from . import careful as careful
 ```
 
-Registration makes the bot available as `careful:20` or
-`careful:threshold=20` in every command and setup screen. The rules:
+Registration lets bot files name the kind `careful`. Save a configured bot to
+the `bots/` folder in the working directory:
 
-- The constructor takes `seed` as a keyword argument, even if it ignores it.
-  `seed` is reserved and cannot be a parameter.
-- Each parameter is also an instance attribute of the same name, so bots can
-  be described and saved.
-- Each `Parameter` declares a parser, such as `Parameter("threshold", int)`
-  or `Parameter("style", str)`. Every declared parameter needs an explicit
-  value. With several parameters, use `kind:name=value,other=value`;
-  percent-encode reserved characters in text values, for example `%2C` for a
-  comma.
-- Supply `parameters=()` for a bot without parameters. `key` identifies the bot
-  kind in specs, menus, and listings; `display_name` names a configured bot. Use a
-  string for a fixed name or a function that takes the parameter values in order.
-- The constructor, parsers, and any `display_name` function must be defined at
-  module level, so that parallel tournament workers can import them.
+```python
+from flip_seven_bots.bots import save_bot
+from flip_seven_bots.bots.careful import CarefulBot
+
+save_bot(CarefulBot(threshold=25), 'bots/careful-25.toml', name='Careful 25')
+```
+
+The file name, `careful-25`, is now a bot name in every command and setup
+screen; a path to any `.toml` file also works. The file is readable TOML:
+
+```toml
+kind = "careful"
+name = "Careful 25"
+commit = "1baff78"
+
+[params]
+threshold = 25
+```
+
+`name` is the display name (default: the file name) and `commit` records the
+code that saved it; edit either freely. Array parameters are saved to an
+`.npz` file beside the TOML file, named by its `arrays` entry. A bot file is
+only promised to work with the code that saved it; loading reports a clear
+error if a parameter is missing, unknown, or of the wrong type or shape.
+
+A name used both by a bundled preset (in `src/flip_seven_bots/bots/presets/`)
+and by a file in `bots/` is an error. To bundle a bot, add its file to
+`presets/` and its name to `PRESETS` in `bots/library.py`.
 
 ## 3. Try it
 
 ```shell
 uv run flip7 bots
-uv run flip7 compare careful:25 threshold:30 --games 100 --seed 42 --jobs 2
-uv run flip7 trace --bot careful:25 --bot random --seed 1 --step
+uv run flip7 compare careful-25 threshold-30 --games 100 --random-state 42 --jobs 2
+uv run flip7 trace --bot careful-25 --bot random --random-state 1 --step
 ```
 
 ## 4. Test it
@@ -87,42 +112,39 @@ uv run flip7 trace --bot careful:25 --bot random --seed 1 --step
 uv run pytest tests/test_bots.py
 ```
 
-The conformance test there plays every registered bot in all three game modes,
-and checks that its moves are legal and that seeded games repeat exactly.
+The conformance test there plays every preset in all three game modes, and
+checks that its moves are legal and that games with a fixed random state repeat
+exactly.
 Add focused tests for your strategy's own decisions; build exact situations
 with `Game(..., deck=Deck.stacked(cards))`.
 
 ## Experiment from Python
 
-`run_tournament` accepts two kinds of bot:
+`run_tournament` accepts three kinds of bot:
 
-- An instance of a registered bot, used only as a configuration. A fresh,
-  seeded copy is built for every game.
-- A factory that takes one positional seed and returns a new bot. Use this for
-  unregistered bots; their instances are rejected.
+- An instance of a bot following the rules above, used only as a prototype.
+  `fresh` builds a copy with the same parameters and a new random state for
+  every game.
+- A `LoadedBot` from `resolve(name)` or `load_bot(path)`, which does the same
+  for a bot file.
+- A factory that takes one positional random state and returns a new bot. Use this for
+  bots whose parameters can't be read back; their instances are rejected.
 
 ```python
-from flip_seven_bots.bots import ThresholdBot
+from flip_seven_bots.bots import ThresholdBot, resolve
 from flip_seven_bots.bots.careful import CarefulBot
 from flip_seven_bots.tournament import run_tournament
 
-
-def make_careful(seed):
-    return CarefulBot(seed=seed, threshold=25)
-
-
 if __name__ == '__main__':
-    result = run_tournament(
-        {'careful': make_careful, 'baseline': ThresholdBot(30)},
-        games=100,
-        seed=42,
-        jobs=2,
-    )
+    bots = {f'careful {t}': CarefulBot(threshold=t) for t in range(15, 45, 5)}
+    bots['baseline'] = ThresholdBot(threshold=30)
+    bots['expected'] = resolve('expected')
+    result = run_tournament(bots, games=100, random_state=42, jobs=2)
     print(result.summary)
 ```
 
 With multiple workers (including the default `jobs=-1`), games run in separate
-processes, so factories and rules must
+processes, so bot classes, factories, and rules must
 be importable from a module, and scripts need the `if __name__ == "__main__"`
 guard shown above.
 

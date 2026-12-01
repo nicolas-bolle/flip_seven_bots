@@ -4,10 +4,11 @@ from dataclasses import dataclass, replace
 
 import pygame
 
-from flip_seven_bots.bots.registry import kinds
-from flip_seven_bots.bots.specs import bot_spec, number_duplicates, parse_bot
+from flip_seven_bots.bots.files import LoadedBot
+from flip_seven_bots.bots.library import number_duplicates, resolve
 from flip_seven_bots.tournament.config import TournamentOptions
 
+from ..common.bot_choices import bot_choices, bot_label, next_choice
 from ..common.theme import ACCENT, BACKGROUND, MUTED
 from ..common.widgets import draw_button, draw_field, draw_text
 
@@ -16,34 +17,34 @@ VENGEANCE_BUTTON = pygame.Rect(365, 135, 330, 52)
 BRUTAL_BUTTON = pygame.Rect(710, 135, 270, 52)
 GAMES_FIELD = pygame.Rect(90, 243, 180, 48)
 TABLE_FIELD = pygame.Rect(300, 243, 180, 48)
-SEED_FIELD = pygame.Rect(510, 243, 180, 48)
+RANDOM_STATE_FIELD = pygame.Rect(510, 243, 180, 48)
 JOBS_FIELD = pygame.Rect(720, 243, 180, 48)
 ADD_BUTTON = pygame.Rect(90, 800, 220, 48)
 START_BUTTON = pygame.Rect(1000, 795, 190, 56)
 MAX_BOTS = 10
 MAX_NAME_LENGTH = 24
 MAX_NUMBER_LENGTH = 6
+NEW_BOT = 'threshold-30'
 
 
 @dataclass
 class _BotSetting:
     name: str
-    kind: str
-    parameter: str = ''
-
-    @property
-    def spec(self) -> str:
-        if self.parameter:
-            return f'{self.kind}:{self.parameter}'
-        return self.kind
+    source: str
+    """Bot name or path."""
 
 
-def _row_rects(index: int) -> tuple[pygame.Rect, pygame.Rect, pygame.Rect, pygame.Rect]:
+def _initial_bot(name: str, bot: object) -> _BotSetting:
+    if not isinstance(bot, LoadedBot):
+        raise TypeError(f'bot {name!r} must be loaded by name or path for setup')
+    return _BotSetting(name, bot.source)
+
+
+def _row_rects(index: int) -> tuple[pygame.Rect, pygame.Rect, pygame.Rect]:
     y = 364 + index * 42
     return (
         pygame.Rect(90, y, 320, 38),
-        pygame.Rect(425, y, 250, 38),
-        pygame.Rect(690, y, 180, 38),
+        pygame.Rect(425, y, 445, 38),
         pygame.Rect(885, y, 150, 38),
     )
 
@@ -58,10 +59,7 @@ class TournamentSetupScene:
 
     def __init__(self, defaults: TournamentOptions) -> None:
         self._defaults = defaults
-        self.bots = []
-        for name, bot in defaults.bots.items():
-            kind, _, parameter = bot_spec(bot).partition(':')
-            self.bots.append(_BotSetting(name, kind, parameter))
+        self.bots = [_initial_bot(name, bot) for name, bot in defaults.bots.items()]
         self.vengeance = defaults.vengeance
         self.brutal = defaults.brutal
         self.numbers = {
@@ -69,11 +67,15 @@ class TournamentSetupScene:
             'table': ''
             if defaults.players_per_game is None
             else str(defaults.players_per_game),
-            'seed': '' if defaults.seed is None else str(defaults.seed),
+            'random_state': ''
+            if defaults.random_state is None
+            else str(defaults.random_state),
             'jobs': str(defaults.jobs),
         }
         self.result: TournamentOptions | None = None
-        self.error: str | None = None
+        self._choices, self.error = bot_choices(
+            [NEW_BOT, *(b.source for b in self.bots)]
+        )
         self._focus: tuple[str, int] | None = None
         self._title_font = pygame.font.Font(None, 52)
         self._heading_font = pygame.font.Font(None, 32)
@@ -108,8 +110,7 @@ class TournamentSetupScene:
         field, index = self._focus
         if field in self.numbers:
             return self.numbers[field]
-        bot = self.bots[index]
-        return bot.name if field == 'name' else bot.parameter
+        return self.bots[index].name
 
     def _set_focused(self, value: str) -> None:
         assert self._focus is not None
@@ -122,8 +123,6 @@ class TournamentSetupScene:
             ]
             sign = '-' if field == 'jobs' and value.startswith('-') else ''
             self.numbers[field] = sign + digits
-        else:
-            self.bots[index].parameter = value[:100]
         self.error = None
 
     def _click(self, pos: tuple[int, int]) -> None:
@@ -132,7 +131,7 @@ class TournamentSetupScene:
         fields = {
             'games': GAMES_FIELD,
             'table': TABLE_FIELD,
-            'seed': SEED_FIELD,
+            'random_state': RANDOM_STATE_FIELD,
             'jobs': JOBS_FIELD,
         }
         clicked = next(
@@ -147,23 +146,16 @@ class TournamentSetupScene:
         elif BRUTAL_BUTTON.collidepoint(pos) and self.vengeance:
             self.brutal = not self.brutal
         elif ADD_BUTTON.collidepoint(pos) and len(self.bots) < MAX_BOTS:
-            self.bots.append(_BotSetting('Threshold 30', 'threshold', '30'))
+            self.bots.append(_BotSetting('Threshold 30', NEW_BOT))
         elif START_BUTTON.collidepoint(pos):
             self._start()
         else:
             for index, bot in enumerate(self.bots):
-                name, kind, parameter, remove = _row_rects(index)
+                name, choice, remove = _row_rects(index)
                 if name.collidepoint(pos):
                     self._focus = ('name', index)
-                elif kind.collidepoint(pos):
-                    names = tuple(kind.key for kind in kinds())
-                    bot.kind = names[(names.index(bot.kind) + 1) % len(names)]
-                    bot.parameter = ''
-                elif (
-                    parameter.collidepoint(pos)
-                    and next(k for k in kinds() if k.key == bot.kind).parameters
-                ):
-                    self._focus = ('parameter', index)
+                elif choice.collidepoint(pos):
+                    bot.source = next_choice(self._choices, bot.source)
                 elif remove.collidepoint(pos) and len(self.bots) > 2:
                     self.bots.pop(index)
                 else:
@@ -181,7 +173,7 @@ class TournamentSetupScene:
             raise ValueError('every bot needs a name')
         names = number_duplicates([bot.name.strip() for bot in self.bots])
         bots = {
-            name: parse_bot(setting.spec)[1] for name, setting in zip(names, self.bots)
+            name: resolve(setting.source) for name, setting in zip(names, self.bots)
         }
         games = int(self.numbers['games'] or 0)
         if games < 1:
@@ -198,7 +190,9 @@ class TournamentSetupScene:
             bots=bots,
             games=games,
             players_per_game=table,
-            seed=int(self.numbers['seed']) if self.numbers['seed'] else None,
+            random_state=int(self.numbers['random_state'])
+            if self.numbers['random_state']
+            else None,
             vengeance=self.vengeance,
             brutal=self.vengeance and self.brutal,
             jobs=jobs,
@@ -228,7 +222,7 @@ class TournamentSetupScene:
         labels = (
             ('games', GAMES_FIELD, 'GAMES'),
             ('table', TABLE_FIELD, 'PER GAME (BLANK = ALL)'),
-            ('seed', SEED_FIELD, 'SEED (BLANK = RANDOM)'),
+            ('random_state', RANDOM_STATE_FIELD, 'RANDOM STATE'),
             ('jobs', JOBS_FIELD, 'WORKERS (-1 = ALL)'),
         )
         for field, rect, label in labels:
@@ -239,20 +233,11 @@ class TournamentSetupScene:
 
         draw_text(screen, self._heading_font, 'Bots', (90, 310))
         draw_text(screen, small, 'NAME', (90, 342), MUTED)
-        draw_text(screen, small, 'TYPE (CLICK TO CHANGE)', (425, 342), MUTED)
-        draw_text(screen, small, 'PARAMETERS', (690, 342), MUTED)
+        draw_text(screen, small, 'BOT (CLICK TO CHANGE)', (425, 342), MUTED)
         for index, bot in enumerate(self.bots):
-            name, kind, parameter, remove = _row_rects(index)
+            name, choice, remove = _row_rects(index)
             draw_field(screen, font, name, bot.name, self._focus == ('name', index))
-            definition = next(k for k in kinds() if k.key == bot.kind)
-            draw_button(screen, font, kind, definition.key)
-            if definition.parameters:
-                focused = self._focus == ('parameter', index)
-                draw_field(screen, font, parameter, bot.parameter, focused)
-            else:
-                draw_text(
-                    screen, font, '-', (parameter.x + 12, parameter.y + 10), MUTED
-                )
+            draw_button(screen, font, choice, bot_label(bot.source))
             draw_button(screen, font, remove, 'Remove', disabled=len(self.bots) <= 2)
         draw_button(
             screen, font, ADD_BUTTON, 'Add bot', disabled=len(self.bots) >= MAX_BOTS

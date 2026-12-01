@@ -33,7 +33,7 @@ def describe_bot(bot: Bot | None) -> str:
         case None:
             return 'human'
         case ThresholdBot(threshold=threshold):
-            return f'ThresholdBot({threshold})'
+            return f'ThresholdBot(threshold={threshold})'
         case _:
             return type(bot).__name__
 
@@ -127,11 +127,14 @@ def report_markdown(
         if isinstance(rules, VengeanceRules)
         else 'Flip 7'
     )
-    seed = 'random' if table.seed is None else str(table.seed)
+    random_state = 'random' if table.random_state is None else str(table.random_state)
     lines += [
         '## Table',
         '',
-        f'- **Table seed:** {seed}; **game seed:** {table.game_seed}',
+        (
+            f'- **Table random state:** {random_state}; '
+            f'**game random state:** {table.game_random_state}'
+        ),
         f'- **Mode:** {mode}',
         (
             f'- **Rules:** target score {rules.target_score}, '
@@ -194,7 +197,7 @@ def report_markdown(
         replay_data: dict[str, object] = {
             'format': 2 if isinstance(rules, VengeanceRules) else REPORT_FORMAT,
             'players': len(table.seats),
-            'game_seed': table.game_seed,
+            'game_random_state': table.game_random_state,
             'starting_dealer': table.starting_dealer,
             'target_score': rules.target_score,
             'flip_seven_bonus': rules.flip_seven_bonus,

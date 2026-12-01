@@ -29,15 +29,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     replay = commands.add_parser('replay', help='rebuild a game from a bug report')
     replay.add_argument('report')
     replay.add_argument('--moves', type=int, help='replay only this many moves')
-    compare = commands.add_parser('compare', help='compare two bot specifications')
-    compare.add_argument('first')
-    compare.add_argument('second')
+    compare = commands.add_parser('compare', help='compare two bots')
+    compare.add_argument('first', metavar='[NAME=]BOT', help='a bot name or .toml path')
+    compare.add_argument(
+        'second', metavar='[NAME=]BOT', help='a bot name or .toml path'
+    )
     trace = commands.add_parser('trace', help="inspect a bot's decisions in one game")
-    trace.add_argument('--bot', action='append', metavar='[NAME=]KIND')
+    trace.add_argument(
+        '--bot',
+        action='append',
+        metavar='[NAME=]BOT',
+        help='add a bot name or .toml path (default: threshold-30, random)',
+    )
     trace.add_argument(
         '--seat', type=int, default=0, help='seat to inspect (default: 0)'
     )
-    trace.add_argument('--seed', type=int, default=1)
+    trace.add_argument('--random-state', type=int, default=1)
     trace.add_argument(
         '--step', action='store_true', help='wait for Enter after each decision'
     )
@@ -55,35 +62,40 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.command == 'bots':
         if rest:
             parser.error(f'unrecognized arguments: {" ".join(rest)}')
-        from .bots.registry import kinds
+        from .bots import kinds
+        from .bots.library import available, location, resolve
 
-        for kind in kinds():
-            line = kind.key
-            if kind.parameters:
-                parameters = ', '.join(p.name for p in kind.parameters)
-                line += f' (parameters: {parameters})'
-            print(line)
+        try:
+            names = available()
+        except ValueError as error:
+            parser.error(str(error))
+        for name in names:
+            origin = location(name) or 'preset'
+            try:
+                kind = kinds.kind_of(type(resolve(name).bot))
+            except ValueError as error:
+                print(f'{name}  {origin}  (invalid: {error})')
+                continue
+            print(f'{name}  {kind}  {origin}')
     elif args.command == 'trace':
         if rest:
             parser.error(f'unrecognized arguments: {" ".join(rest)}')
         from random import Random
 
-        from .bots.registry import config_for
-        from .bots.specs import parse_named_bot
+        from .bots.library import resolve
         from .game import Bot, GameView, Move, Rules, VengeanceRules
         from .simulation import play_game
 
         try:
-            named = [
-                parse_named_bot(spec)
-                for spec in (args.bot or ['threshold:30', 'random'])
+            loaded = [
+                resolve(text) for text in (args.bot or ['threshold-30', 'random'])
             ]
         except ValueError as error:
             parser.error(str(error))
-        if not 0 <= args.seat < len(named):
+        if not 0 <= args.seat < len(loaded):
             parser.error('--seat must identify a bot')
-        rng = Random(args.seed)
-        bots = [config_for(bot)(rng.getrandbits(64)) for _, bot in named]
+        rng = Random(args.random_state)
+        bots = [bot(rng.getrandbits(64)) for bot in loaded]
         bot = bots[args.seat]
 
         class TracedBot(Bot):
@@ -109,7 +121,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             if args.vengeance or args.brutal
             else None
         )
-        result = play_game(bots, seed=args.seed, rules=rules)
+        result = play_game(bots, random_state=args.random_state, rules=rules)
         print(
             f'Winners: {result.winners}; scores: '
             + ', '.join(str(player.total_score) for player in result.players)

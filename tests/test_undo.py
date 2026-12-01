@@ -46,12 +46,17 @@ def snapshot(game: Game) -> tuple[object, ...]:
     [Rules(), VengeanceRules(), VengeanceRules(brutal=True)],
     ids=['base', 'vengeance', 'brutal'],
 )
-@pytest.mark.parametrize('seed', range(8))
+@pytest.mark.parametrize('random_state', range(8))
 def test_undo_restores_every_earlier_decision_and_redo_replays_the_game(
-    rules: Rules, seed: int
+    rules: Rules, random_state: int
 ) -> None:
-    rng = Random(seed)
-    game = Game(2 + seed % 4, seed=seed, dealer=seed % 2, rules=rules)
+    rng = Random(random_state)
+    game = Game(
+        2 + random_state % 4,
+        random_state=random_state,
+        dealer=random_state % 2,
+        rules=rules,
+    )
     snapshots = [snapshot(game)]
     moves: list[Move] = []
     while not game.is_finished:
@@ -88,7 +93,7 @@ def test_undoing_a_reshuffle_restores_the_order_redrawn_on_redo() -> None:
 
 
 def test_undo_removes_the_undone_events_from_history() -> None:
-    game = Game(2, seed=3)
+    game = Game(2, random_state=3)
     history = game.history
     game.apply(game.legal_moves[0])
     assert len(game.history) > len(history)
@@ -97,7 +102,7 @@ def test_undo_removes_the_undone_events_from_history() -> None:
 
 
 def test_undo_needs_a_move_to_undo() -> None:
-    game = Game(2, seed=3)
+    game = Game(2, random_state=3)
     assert not game.can_undo
     with pytest.raises(ValueError, match='no move'):
         game.undo()

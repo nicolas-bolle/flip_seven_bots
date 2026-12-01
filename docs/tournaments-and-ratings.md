@@ -5,9 +5,9 @@ A tournament plays many complete games between named bots and rates them.
 ## Run a tournament
 
 ```shell
-uv run flip7 tournament --bot random --bot careful=threshold:25 \
-    --games 500 --seed 7 --jobs 4 --output results
-uv run flip7 compare expected threshold:30 --games 500 --seed 7
+uv run flip7 tournament --bot random --bot careful=threshold-20 \
+    --games 500 --random-state 7 --jobs 4 --output results
+uv run flip7 compare expected threshold-30 --games 500 --random-state 7
 uv run flip7 tournament  # open the setup window
 ```
 
@@ -34,18 +34,21 @@ See [How ratings work](reference.md#how-ratings-work) for the calculations.
 ## Reproducibility
 
 Each game seats bots in a random order and builds a fresh bot for each seat
-from the tournament seed. Bots keep state between the rounds of a game, but
+from the tournament's random state. Bots keep state between the rounds of a game, but
 not between games.
 
-With `--seed`, a tournament repeats exactly: the seed controls seating, decks,
-and every bot's seed. Changing `--jobs` doesn't change the results, because
-games are rated in schedule order rather than finishing order. This requires
-bots to draw all randomness from their seed; a bot that uses another random
-source must seed it itself. Without a seed, the run can't be repeated, even
-from saved settings.
+With `--random-state`, a tournament repeats exactly: the random state controls
+seating, decks, and every bot's random state. Changing `--jobs` doesn't change
+the results, because games are rated in schedule order rather than finishing
+order. This requires bots to draw all randomness from their `random_state`; a
+bot that uses another random source must seed it itself. Without a random
+state, the run can't be repeated, even from saved settings.
 
-`--output` saves `settings.json` with the bot specs, seed, settings, and source
-revision, so a saved run records how to reproduce it.
+`--output` saves `settings.json` with the random state, settings, and source revision,
+so a saved run records how to reproduce it. Each bot is recorded by the name or
+path it was given with and a SHA-256 hash of its file, which shows whether a
+bot file has changed since; a bot passed from Python is recorded by its
+`repr`.
 
 ## Parallel runs
 

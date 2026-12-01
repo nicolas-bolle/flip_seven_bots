@@ -3,12 +3,10 @@
 import argparse
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from flip_seven_bots.bots import ExpectedValueBot, ThresholdBot
-from flip_seven_bots.bots.registry import kinds
-from flip_seven_bots.bots.specs import number_duplicates, parse_named_bot
+from flip_seven_bots.bots.library import number_duplicates, resolve
 from flip_seven_bots.game import MAX_PLAYERS
 
 from .table import Seat
@@ -19,28 +17,35 @@ class Options:
     """Parsed launch settings, including whether to show interactive setup."""
 
     seats: list[Seat]
-    seed: int | None
+    random_state: int | None
     bug_dir: Path
     vengeance: bool
     brutal: bool
     show_setup: bool
 
 
+DEFAULT_BOTS = ('threshold-30', 'expected')
+
+
 def default_seats() -> list[Seat]:
-    """Create the default human, threshold-bot, and expected-value-bot seats."""
-    return [
-        Seat('Human'),
-        Seat('Threshold 30', ThresholdBot(30)),
-        Seat('Expected value', ExpectedValueBot()),
-    ]
+    """Create a human seat and the default bot seats.
+
+    Raises ``ValueError`` if the default bots cannot be loaded.
+    """
+    return [Seat('Human'), *(bot_seat(name) for name in DEFAULT_BOTS)]
 
 
-def _bot_seat(spec: str) -> Seat:
+def bot_seat(text: str) -> Seat:
+    """A seat for ``[NAME=]BOT``; raises ``ValueError`` for an unknown or invalid bot."""
+    loaded = resolve(text)
+    return Seat(loaded.name, loaded(None), loaded.source)
+
+
+def _bot_seat_option(text: str) -> Seat:
     try:
-        name, bot = parse_named_bot(spec)
+        return bot_seat(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from None
-    return Seat(name, bot)
 
 
 def _human_seat(name: str) -> Seat:
@@ -51,7 +56,7 @@ def _human_seat(name: str) -> Seat:
 
 def _number_duplicates(seats: list[Seat]) -> list[Seat]:
     names = number_duplicates([seat.name for seat in seats])
-    return [Seat(name, seat.bot) for name, seat in zip(names, seats)]
+    return [replace(seat, name=name) for name, seat in zip(names, seats)]
 
 
 def parse_options(argv: Sequence[str] | None = None) -> Options:
@@ -81,14 +86,14 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
         '--bot',
         dest='seats',
         action='append',
-        type=_bot_seat,
-        metavar='[NAME=]KIND',
-        help=f'add a bot: {", ".join(kind.key for kind in kinds())}',
+        type=_bot_seat_option,
+        metavar='[NAME=]BOT',
+        help='add a bot name or .toml path (list names with flip7 bots)',
     )
     parser.add_argument(
-        '--seed',
+        '--random-state',
         type=int,
-        help='seed for the decks, so games can be repeated (bots stay random)',
+        help='random state for the decks, so games can be repeated (bots stay random)',
     )
     parser.add_argument(
         '--bug-dir',
@@ -109,7 +114,10 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
     args = parser.parse_args(argv)
     seats: list[Seat] | None = args.seats
     if not seats:
-        seats = default_seats()
+        try:
+            seats = default_seats()
+        except ValueError as error:
+            parser.error(str(error))
     elif len(seats) > MAX_PLAYERS:
         parser.error(f'at most {MAX_PLAYERS} players fit on the screen')
     show_setup = args.setup or (
@@ -117,7 +125,7 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
     )
     return Options(
         _number_duplicates(seats),
-        args.seed,
+        args.random_state,
         args.bug_dir,
         args.vengeance or args.brutal,
         args.brutal,

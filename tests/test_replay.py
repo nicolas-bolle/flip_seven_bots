@@ -46,9 +46,9 @@ def write_report(path: Path, data: dict[str, object]) -> Path:
     return path
 
 
-def played(rules: Rules, seed: int) -> tuple[Game, list[dict[str, object]]]:
-    rng = Random(seed)
-    game = Game(3, seed=seed, dealer=1, rules=rules)
+def played(rules: Rules, random_state: int) -> tuple[Game, list[dict[str, object]]]:
+    rng = Random(random_state)
+    game = Game(3, random_state=random_state, dealer=1, rules=rules)
     moves = []
     while not game.is_finished:
         player = game.current_player
@@ -74,10 +74,10 @@ def played(rules: Rules, seed: int) -> tuple[Game, list[dict[str, object]]]:
 def test_replay_rebuilds_the_reported_game(
     tmp_path: Path, rules: Rules, header: dict[str, object]
 ) -> None:
-    game, moves = played(rules, seed=5)
+    game, moves = played(rules, random_state=5)
     data = header | {
         'players': 3,
-        'game_seed': 5,
+        'game_random_state': 5,
         'starting_dealer': 1,
         'target_score': rules.target_score,
         'flip_seven_bonus': rules.flip_seven_bonus,
@@ -89,11 +89,11 @@ def test_replay_rebuilds_the_reported_game(
 
 
 def test_replay_stops_after_the_requested_number_of_moves(tmp_path: Path) -> None:
-    _, moves = played(Rules(), seed=2)
+    _, moves = played(Rules(), random_state=2)
     data = {
         'format': 1,
         'players': 3,
-        'game_seed': 2,
+        'game_random_state': 2,
         'starting_dealer': 1,
         'target_score': 200,
         'flip_seven_bonus': 15,
@@ -108,7 +108,7 @@ def test_replay_reports_where_the_moves_diverge(tmp_path: Path) -> None:
     data = {
         'format': 1,
         'players': 2,
-        'game_seed': 2,
+        'game_random_state': 2,
         'starting_dealer': 0,
         'target_score': 200,
         'flip_seven_bonus': 15,

@@ -6,22 +6,24 @@ from random import Random
 from flip_seven_bots.game import Bot, GameView, Move
 
 
-def estimate(view: GameView, move: Move, rollout: Bot, seeds: Sequence[int]) -> float:
-    """Average round margin after making ``move``, over one imagined deck per seed.
+def estimate(
+    view: GameView, move: Move, rollout: Bot, random_states: Sequence[int]
+) -> float:
+    """Average round margin after making ``move``, over one imagined deck per random state.
 
-    For each seed, a draw order is pinned from it, ``move`` is made, and the
+    For each random state, a draw order is pinned from it, ``move`` is made, and the
     round is played out with ``rollout`` controlling every seat. The margin is
     the view's seat's round score minus the best opponent's. The view is left
     unchanged.
     """
-    if not seeds:
-        raise ValueError('at least one seed is required')
+    if not random_states:
+        raise ValueError('at least one random state is required')
     me = view.seat
     bots = [rollout] * len(view.players)
     total = 0
-    for seed in seeds:
+    for random_state in random_states:
         with view.trial():
-            view.pin_deck(Random(seed))
+            view.pin_deck(Random(random_state))
             round_number = view.round_number
             view.apply(move)
             if view.round_number == round_number:
@@ -32,7 +34,7 @@ def estimate(view: GameView, move: Move, rollout: Bot, seeds: Sequence[int]) -> 
             score for player, score in enumerate(result.scores) if player != me
         )
         total += result.scores[me] - max(opponents, default=0)
-    return total / len(seeds)
+    return total / len(random_states)
 
 
 def best_move(view: GameView, rollout: Bot, *, samples: int, rng: Random) -> Move:
@@ -49,5 +51,5 @@ def best_move(view: GameView, rollout: Bot, *, samples: int, rng: Random) -> Mov
     moves = decision.moves
     if len(moves) == 1:
         return moves[0]
-    seeds = [rng.getrandbits(64) for _ in range(samples)]
-    return max(moves, key=lambda move: estimate(view, move, rollout, seeds))
+    random_states = [rng.getrandbits(64) for _ in range(samples)]
+    return max(moves, key=lambda move: estimate(view, move, rollout, random_states))

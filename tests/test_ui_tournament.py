@@ -9,7 +9,14 @@ from unittest.mock import Mock
 import pygame
 import pytest
 
-from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
+from flip_seven_bots.bots import (
+    EVWithBonus,
+    ExpectedValueBot,
+    LoadedBot,
+    RandomBot,
+    ThresholdBot,
+    save_bot,
+)
 from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.gui.tournament import app, run_scene
 from flip_seven_bots.gui.tournament.run_scene import (
@@ -25,7 +32,7 @@ from flip_seven_bots.gui.tournament.setup_scene import (
     GAMES_FIELD,
     JOBS_FIELD,
     MAX_BOTS,
-    SEED_FIELD,
+    RANDOM_STATE_FIELD,
     START_BUTTON,
     TABLE_FIELD,
     VENGEANCE_BUTTON,
@@ -63,9 +70,14 @@ def replace_field(scene: TournamentSetupScene, rect: pygame.Rect, value: str) ->
 
 def quick_options(**changes: object) -> TournamentOptions:
     options = parse_options(
-        ['--bot', 'threshold:10', '--bot', 'threshold:30', '--games', '5']
+        ['--bot', 'threshold-20', '--bot', 'threshold-30', '--games', '5']
     )
     return replace(options, **({'jobs': 1} | changes))
+
+
+def prototype(bot: object) -> Bot:
+    assert isinstance(bot, LoadedBot)
+    return bot.bot
 
 
 def wait_until(
@@ -84,32 +96,32 @@ def test_setup_starts_with_the_gui_defaults() -> None:
     click(scene, START_BUTTON)
     assert scene.result is not None
     assert list(scene.result.bots) == [
-        'Random',
         'Threshold 20',
         'Threshold 30',
-        'Threshold 40',
         'Expected value',
+        'EV With Bonus',
     ]
-    assert isinstance(scene.result.bots['Random'], RandomBot)
-    for threshold in (20, 30, 40):
-        bot = scene.result.bots[f'Threshold {threshold}']
+    bots = {name: prototype(bot) for name, bot in scene.result.bots.items()}
+    for threshold in (20, 30):
+        bot = bots[f'Threshold {threshold}']
         assert isinstance(bot, ThresholdBot) and bot.threshold == threshold
-    assert isinstance(scene.result.bots['Expected value'], ExpectedValueBot)
-    assert scene.result.games == 500 and scene.result.players_per_game is None
+    assert isinstance(bots['Expected value'], ExpectedValueBot)
+    assert isinstance(bots['EV With Bonus'], EVWithBonus)
+    assert scene.result.games == 1000 and scene.result.players_per_game is None
     assert scene.result.jobs == -1
 
 
 def test_terminal_and_gui_share_defaults_without_overriding_explicit_options() -> None:
-    terminal = parse_launch(['--seed', '7']).options
+    terminal = parse_launch(['--random-state', '7']).options
     defaults = parse_launch([]).options
-    assert terminal.games == defaults.games == 500
+    assert terminal.games == defaults.games == 1000
     assert list(terminal.bots) == list(defaults.bots)
 
     gui = parse_launch(
-        ['--gui', '--games', '25', '--bot', 'random', '--bot', 'threshold:10']
+        ['--gui', '--games', '25', '--bot', 'random', '--bot', 'threshold-20']
     ).options
     assert gui.games == 25
-    assert list(gui.bots) == ['Random', 'Threshold 10']
+    assert list(gui.bots) == ['Random', 'Threshold 20']
 
 
 def test_setup_edits_bots_mode_and_numbers() -> None:
@@ -121,7 +133,7 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
                 '--bot',
                 'random',
                 '--bot',
-                'threshold:30',
+                'threshold-30',
                 '--bot',
                 'expected',
             ]
@@ -130,13 +142,9 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
     click(scene, VENGEANCE_BUTTON)
     replace_field(scene, GAMES_FIELD, '12')
     replace_field(scene, TABLE_FIELD, '2')
-    replace_field(scene, SEED_FIELD, '7x')  # non-digits are ignored
+    replace_field(scene, RANDOM_STATE_FIELD, '7x')  # non-digits are ignored
     replace_field(scene, JOBS_FIELD, '2')
-    click(scene, _row_rects(0)[1])  # random -> threshold
-    click(scene, START_BUTTON)
-    assert scene.result is None
-    assert scene.error == "missing required parameters for 'threshold': threshold"
-    replace_field(scene, _row_rects(0)[2], '15')
+    click(scene, _row_rects(0)[1])  # random -> threshold-20
     replace_field(scene, _row_rects(2)[0], 'Threshold 30')
     click(scene, ADD_BUTTON)
     scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
@@ -149,12 +157,31 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
         'Threshold 30 2',
         'Threshold 30 3',
     ]
-    assert isinstance(result.bots['Random'], ThresholdBot)
-    assert result.bots['Random'].threshold == 15
-    assert isinstance(result.bots['Threshold 30 2'], ExpectedValueBot)
-    assert (result.games, result.players_per_game, result.seed) == (12, 2, 7)
+    random_row = prototype(result.bots['Random'])
+    assert isinstance(random_row, ThresholdBot) and random_row.threshold == 20
+    assert isinstance(prototype(result.bots['Threshold 30 2']), ExpectedValueBot)
+    added = result.bots['Threshold 30 3']
+    assert isinstance(added, LoadedBot) and added.source == 'threshold-30'
+    assert (result.games, result.players_per_game, result.random_state) == (12, 2, 7)
     assert result.jobs == 2
     assert result.vengeance and not result.brutal and result.k_factor == 16
+
+
+def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / 'mine.toml')
+    save_bot(ThresholdBot(threshold=27), path)
+    scene = TournamentSetupScene(parse_options(['--bot', path, '--bot', 'random']))
+    bot = _row_rects(0)[1]
+    for _ in range(7):  # six presets, then back to the file
+        click(scene, bot)
+    assert scene.bots[0].source == path
+
+    Path(path).write_text('kind = "threshold"')
+    click(scene, START_BUTTON)
+    assert scene.result is None
+    assert scene.error == f'{path}: missing parameters: threshold'
 
 
 def test_setup_accepts_automatic_workers_and_rejects_invalid_counts() -> None:
@@ -176,7 +203,7 @@ def test_setup_limits_bot_count() -> None:
         click(scene, ADD_BUTTON)
     assert len(scene.bots) == MAX_BOTS
     for _ in range(MAX_BOTS):
-        click(scene, _row_rects(0)[3])
+        click(scene, _row_rects(0)[2])
     assert len(scene.bots) == 2
 
 
@@ -220,7 +247,7 @@ def test_standings_fit_the_most_bots_in_distinct_colors(
     ('field', 'value', 'error'),
     [
         (GAMES_FIELD, '0', 'play at least one game'),
-        (TABLE_FIELD, '6', 'players per game must be between 2 and 5'),
+        (TABLE_FIELD, '5', 'players per game must be between 2 and 4'),
         (_row_rects(1)[0], ' ', 'every bot needs a name'),
     ],
     ids=['no-games', 'table-too-big', 'blank-name'],
@@ -235,7 +262,7 @@ def test_setup_rejects_invalid_settings(
 
 
 def test_tournament_runs_in_the_background_and_shows_results(tmp_path: Path) -> None:
-    scene = TournamentScene(quick_options(seed=3), save_dir=tmp_path / 'saved')
+    scene = TournamentScene(quick_options(random_state=3), save_dir=tmp_path / 'saved')
     surface = pygame.Surface((1280, 900))
     scene.render(surface)
     wait_until(scene, lambda: scene.finished)
@@ -258,7 +285,7 @@ def test_tournament_runs_in_the_background_and_shows_results(tmp_path: Path) -> 
 
 
 def test_tournament_window_runs_with_parallel_workers() -> None:
-    scene = TournamentScene(quick_options(seed=3, jobs=2))
+    scene = TournamentScene(quick_options(random_state=3, jobs=2))
     wait_until(scene, lambda: scene.finished)
     assert scene.error is None and len(scene.records) == 5
 
@@ -274,7 +301,7 @@ def test_finished_chart_draws_fitted_ratings_and_confidence_bars(
     monkeypatch: pytest.MonkeyPatch, stop_early: bool
 ) -> None:
     total = 100_000 if stop_early else 5
-    scene = TournamentScene(quick_options(seed=3, games=total))
+    scene = TournamentScene(quick_options(random_state=3, games=total))
     if stop_early:
         wait_until(scene, lambda: len(scene.records) >= 2)
         click(scene, STOP_BUTTON)
@@ -312,7 +339,9 @@ def test_bot_errors_are_shown_instead_of_crashing() -> None:
             raise RuntimeError('boom')
 
     scene = TournamentScene(
-        quick_options(bots={'broken': lambda seed: Broken(), 'random': RandomBot()})
+        quick_options(
+            bots={'broken': lambda random_state: Broken(), 'random': RandomBot()}
+        )
     )
     wait_until(scene, lambda: scene.finished)
     scene.render(pygame.Surface((1280, 900)))
@@ -325,7 +354,7 @@ def test_status_rate_holds_between_games_and_later_text_stays_put(
 ) -> None:
     now = [0.0]
     monkeypatch.setattr(run_scene, 'time', SimpleNamespace(monotonic=lambda: now[0]))
-    base = quick_options(seed=3, games=50)
+    base = quick_options(random_state=3, games=50)
     first = next(base.start())
     feed: queue.Queue[GameRecord | None] = queue.Queue()
 

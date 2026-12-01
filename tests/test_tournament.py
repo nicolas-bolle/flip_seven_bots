@@ -20,7 +20,9 @@ from flip_seven_bots.tournament.ratings import ELO_SCALE
 
 
 def threshold_bots(*thresholds: int) -> dict[str, ThresholdBot]:
-    return {f't{threshold}': ThresholdBot(threshold) for threshold in thresholds}
+    return {
+        f't{threshold}': ThresholdBot(threshold=threshold) for threshold in thresholds
+    }
 
 
 class BrokenBot(Bot):
@@ -28,7 +30,7 @@ class BrokenBot(Bot):
         raise RuntimeError('worker bot failed')
 
 
-def broken_factory(seed: int | None) -> BrokenBot:
+def broken_factory(random_state: int | None) -> BrokenBot:
     return BrokenBot()
 
 
@@ -61,7 +63,7 @@ def test_elo_rejects_mismatched_or_solo_games() -> None:
 
 
 def test_tournament_records_games_and_chains_ratings() -> None:
-    result = run_tournament(threshold_bots(10, 20, 30), games=4, seed=3)
+    result = run_tournament(threshold_bots(10, 20, 30), games=4, random_state=3)
     games = result.games
 
     assert len(games) == 12
@@ -89,16 +91,16 @@ def test_tournament_records_games_and_chains_ratings() -> None:
 
 
 def test_tournament_is_reproducible_with_a_seed() -> None:
-    first = run_tournament(threshold_bots(10, 20, 30), games=3, seed=8)
-    second = run_tournament(threshold_bots(10, 20, 30), games=3, seed=8)
+    first = run_tournament(threshold_bots(10, 20, 30), games=3, random_state=8)
+    second = run_tournament(threshold_bots(10, 20, 30), games=3, random_state=8)
     pd.testing.assert_frame_equal(first.games, second.games)
     pd.testing.assert_frame_equal(first.summary, second.summary)
 
 
 def test_random_bots_are_reproducible_across_worker_counts() -> None:
-    bots = {'random': RandomBot(), 'threshold': ThresholdBot(25)}
-    sequential = run_tournament(bots, games=8, seed=42, jobs=1, progress=False)
-    parallel = run_tournament(bots, games=8, seed=42, jobs=2, progress=False)
+    bots = {'random': RandomBot(), 'threshold': ThresholdBot(threshold=25)}
+    sequential = run_tournament(bots, games=8, random_state=42, jobs=1, progress=False)
+    parallel = run_tournament(bots, games=8, random_state=42, jobs=2, progress=False)
     pd.testing.assert_frame_equal(sequential.games, parallel.games)
     pd.testing.assert_frame_equal(sequential.summary, parallel.summary)
 
@@ -116,9 +118,9 @@ def test_default_workers_use_available_cpus_and_preserve_results(
         return original_executor(max_workers=max_workers)
 
     monkeypatch.setattr(core, 'ProcessPoolExecutor', executor)
-    bots = {'random': RandomBot(), 'threshold': ThresholdBot(25)}
-    sequential = list(play_tournament(bots, games=3, seed=42, jobs=1))
-    automatic = list(play_tournament(bots, games=3, seed=42))
+    bots = {'random': RandomBot(), 'threshold': ThresholdBot(threshold=25)}
+    sequential = list(play_tournament(bots, games=3, random_state=42, jobs=1))
+    automatic = list(play_tournament(bots, games=3, random_state=42))
     assert automatic == sequential
     assert counts == [expected_workers]
 
@@ -137,39 +139,29 @@ def test_tournament_rejects_invalid_worker_counts(jobs: int) -> None:
         play_tournament(threshold_bots(10, 20), games=1, jobs=jobs)
 
 
-def test_factory_gets_fresh_seed_and_bot_for_every_game() -> None:
-    seeds: list[int | None] = []
+def test_factory_gets_fresh_random_state_and_bot_for_every_game() -> None:
+    random_states: list[int | None] = []
 
-    def factory(seed: int | None) -> RandomBot:
-        seeds.append(seed)
-        return RandomBot(seed)
+    def factory(random_state: int | None) -> RandomBot:
+        random_states.append(random_state)
+        return RandomBot(random_state=random_state)
 
     run_tournament(
-        {'random': factory, 'threshold': ThresholdBot(30)},
+        {'random': factory, 'threshold': ThresholdBot(threshold=30)},
         games=5,
-        seed=7,
+        random_state=7,
         progress=False,
         jobs=1,
     )
-    assert len(seeds) == 5 and len(set(seeds)) == 5
-
-
-def test_bot_class_is_accepted_as_a_seeded_factory() -> None:
-    result = run_tournament(
-        {'random': RandomBot, 'threshold': ThresholdBot(30)},
-        games=2,
-        seed=3,
-        progress=False,
-    )
-    assert len(result.games) == 4
+    assert len(random_states) == 5 and len(set(random_states)) == 5
 
 
 def test_parallel_worker_errors_reach_the_caller() -> None:
     with pytest.raises(RuntimeError, match='worker bot failed'):
         run_tournament(
-            {'broken': broken_factory, 'other': ThresholdBot(0)},
+            {'broken': broken_factory, 'other': ThresholdBot(threshold=0)},
             games=3,
-            seed=3,
+            random_state=3,
             jobs=2,
             progress=False,
         )
@@ -180,7 +172,7 @@ def test_smaller_tables_seat_a_subset_and_unplayed_bots_are_unrated() -> None:
         threshold_bots(10, 20, 30),
         games=1,
         players_per_game=2,
-        seed=0,
+        random_state=0,
         initial_rating=1000,
     )
     assert len(result.games) == 2
@@ -201,7 +193,9 @@ def test_smaller_tables_seat_a_subset_and_unplayed_bots_are_unrated() -> None:
 
 
 def test_default_table_seats_every_bot_up_to_the_player_limit() -> None:
-    result = run_tournament(threshold_bots(*range(11)), games=1, seed=0, progress=False)
+    result = run_tournament(
+        threshold_bots(*range(11)), games=1, random_state=0, progress=False
+    )
     assert len(result.games) == 10
 
 
@@ -244,9 +238,9 @@ def test_invalid_tournaments_are_rejected(
 
 
 def test_progress_bar_can_be_disabled(capsys: pytest.CaptureFixture[str]) -> None:
-    run_tournament(threshold_bots(10, 20), games=2, seed=0)
+    run_tournament(threshold_bots(10, 20), games=2, random_state=0)
     assert 'Tournament' in capsys.readouterr().err
-    run_tournament(threshold_bots(10, 20), games=2, seed=0, progress=False)
+    run_tournament(threshold_bots(10, 20), games=2, random_state=0, progress=False)
     assert capsys.readouterr().err == ''
 
 
@@ -261,7 +255,7 @@ def test_elo_k_factor_decays_with_games_played() -> None:
         result = run_tournament(
             threshold_bots(10, 30),
             games=2,
-            seed=1,
+            random_state=1,
             k_half_life=k_half_life,
             progress=False,
         )
@@ -340,7 +334,7 @@ def test_rating_interval_counts_each_unit_once() -> None:
 
 
 def test_plots_show_ratings_intervals_and_elo_history() -> None:
-    records = list(play_tournament(threshold_bots(10, 30), games=4, seed=1))
+    records = list(play_tournament(threshold_bots(10, 30), games=4, random_state=1))
     result = TournamentResult.from_records(
         records, ['t10', 't30', 'idle'], initial_rating=1500
     )

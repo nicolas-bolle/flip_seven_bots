@@ -1,6 +1,7 @@
 """The interface implemented by a bot."""
 
 from abc import ABC, abstractmethod
+from inspect import Parameter, signature
 from typing import TYPE_CHECKING
 
 from .model import Move
@@ -27,3 +28,20 @@ class Bot(ABC):
 
     def on_game_end(self, view: GameView) -> None:
         """Called with the finished game; does nothing by default."""
+
+    def __repr__(self) -> str:
+        """The class and its ``__init__`` arguments other than ``random_state``.
+
+        Falls back to the default representation unless every argument is
+        stored as an attribute of the same name.
+        """
+        names = [
+            parameter.name
+            for parameter in signature(type(self)).parameters.values()
+            if parameter.name != 'random_state'
+            and parameter.kind not in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD)
+        ]
+        if not all(hasattr(self, name) for name in names):
+            return object.__repr__(self)
+        arguments = ', '.join(f'{name}={getattr(self, name)!r}' for name in names)
+        return f'{type(self).__name__}({arguments})'

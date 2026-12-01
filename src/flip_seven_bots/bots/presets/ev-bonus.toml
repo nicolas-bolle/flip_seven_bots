@@ -1,0 +1,10 @@
+kind = "ev-bonus"
+name = "EV With Bonus"
+
+[params]
+value_1 = 2
+value_2 = 2
+value_3 = 2
+value_4 = 4
+value_5 = 7
+value_6 = 10

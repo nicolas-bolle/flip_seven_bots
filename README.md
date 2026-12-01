@@ -19,7 +19,7 @@ uv sync
 uv run flip7 bots                    # list the available bots
 uv run flip7 play                    # play against bots in a window
 uv run flip7 tournament              # open the tournament setup window
-uv run flip7 tournament --games 200 --seed 1 --jobs 2   # pass args to run a tournment in terminal
+uv run flip7 tournament --games 200 --random-state 1 --jobs 2   # pass args to run a tournment in terminal
 ```
 
 Every command accepts `--help`, for example `uv run flip7 tournament --help`.
@@ -30,14 +30,14 @@ The same tools are available from Python:
 from flip_seven_bots.bots import ExpectedValueBot, ThresholdBot
 from flip_seven_bots.simulation import play_game
 
-result = play_game([ThresholdBot(30), ExpectedValueBot()], seed=123)
+result = play_game([ThresholdBot(threshold=30), ExpectedValueBot()], random_state=123)
 print(result.winners, [player.total_score for player in result.players])
 ```
 
 ## Guides
 
-- [Write and test a bot](docs/writing-bots.md): create, register, compare, and
-  debug your own bot.
+- [Write and test a bot](docs/writing-bots.md): create, register, save,
+  compare, and debug your own bot.
 - [Commands](docs/cli.md): every `flip7` command, in the terminal and in
   windows.
 - [Tournaments and ratings](docs/tournaments-and-ratings.md): run reproducible

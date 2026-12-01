@@ -121,7 +121,7 @@ def test_each_human_acts_on_their_own_turn() -> None:
 def test_bots_play_a_table_without_humans() -> None:
     table = Table(
         [Seat('A', StayBot()), Seat('B', StayBot())],
-        new_game=lambda count, _seed: Game(count, seed=1),
+        new_game=lambda count, _seed: Game(count, random_state=1),
         bot_delay_ms=0,
     )
     table.update(0)
@@ -136,8 +136,8 @@ def test_table_needs_a_seat() -> None:
 
 
 def test_seed_makes_games_repeatable() -> None:
-    def deals(seed: int | None) -> list[tuple[Card, ...]]:
-        table = Table([Seat('You'), Seat('A', StayBot())], seed=seed)
+    def deals(random_state: int | None) -> list[tuple[Card, ...]]:
+        table = Table([Seat('You'), Seat('A', StayBot())], random_state=random_state)
         first = table.game.hidden_deck()
         table.restart()
         return [first, table.game.hidden_deck()]

@@ -10,35 +10,26 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from flip_seven_bots.bots.registry import kinds
-from flip_seven_bots.bots.specs import number_duplicates, parse_named_bot
+from flip_seven_bots.bots.files import LoadedBot
+from flip_seven_bots.bots.library import number_duplicates, resolve
 
 from .config import DEFAULT_K_HALF_LIFE
 from .config import TournamentOptions as TournamentOptions  # noqa: PLC0414
 from .core import DEFAULT_JOBS, MAX_PLAYERS, max_table_size
 from .storage import save_results as save_results  # noqa: PLC0414
 
-if TYPE_CHECKING:
-    from flip_seven_bots.bots.base import Bot
-
-DEFAULT_BOTS = (
-    'random',
-    'threshold:20',
-    'threshold:30',
-    'threshold:40',
-    'expected',
-)
-DEFAULT_GAMES = 500
+DEFAULT_BOTS = ('threshold-20', 'threshold-30', 'expected', 'ev-bonus')
+DEFAULT_GAMES = 1000
+BOT_HELP = 'a bot name or .toml path (list names with flip7 bots)'
 
 
-def named_bot(spec: str) -> tuple[str, Bot]:
-    """Parse ``[NAME=]KIND``; without a name, the kind's display name is used."""
+def named_bot(text: str) -> LoadedBot:
+    """Load ``[NAME=]BOT``, where BOT is a bot name or a ``.toml`` path."""
     try:
-        return parse_named_bot(spec)
+        return resolve(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from None
 
@@ -139,11 +130,8 @@ def _parser(*, launch: bool) -> argparse.ArgumentParser:
         dest='bots',
         action='append',
         type=named_bot,
-        metavar='[NAME=]KIND',
-        help=(
-            f'add a bot: {", ".join(kind.key for kind in kinds())} '
-            f'(default lineup: {", ".join(DEFAULT_BOTS)})'
-        ),
+        metavar='[NAME=]BOT',
+        help=f'add {BOT_HELP} (default lineup: {", ".join(DEFAULT_BOTS)})',
     )
     parser.add_argument(
         '--games',
@@ -161,7 +149,9 @@ def _parser(*, launch: bool) -> argparse.ArgumentParser:
             f'(default: all, up to {MAX_PLAYERS})'
         ),
     )
-    parser.add_argument('--seed', type=int, help='seed for seating, decks, and bots')
+    parser.add_argument(
+        '--random-state', type=int, help='random state for seating, decks, and bots'
+    )
     parser.add_argument(
         '--jobs',
         type=_jobs,
@@ -219,11 +209,14 @@ def _options(
     if args.plots and args.output is None:
         parser.error('--plots requires --output')
 
-    named = args.bots or [named_bot(spec) for spec in DEFAULT_BOTS]
-    if len(named) < 2:
+    try:
+        loaded: list[LoadedBot] = args.bots or [resolve(name) for name in DEFAULT_BOTS]
+    except ValueError as error:
+        parser.error(str(error))
+    if len(loaded) < 2:
         parser.error('a tournament needs at least two bots')
-    names = number_duplicates([name for name, _ in named])
-    bots = {name: bot for name, (_, bot) in zip(names, named)}
+    names = number_duplicates([bot.name for bot in loaded])
+    bots = dict(zip(names, loaded))
     largest = max_table_size(len(bots))
     if args.players_per_game is not None and not 2 <= args.players_per_game <= largest:
         parser.error(f'--players-per-game must be between 2 and {largest}')
@@ -231,7 +224,7 @@ def _options(
         bots=bots,
         games=args.games,
         players_per_game=args.players_per_game,
-        seed=args.seed,
+        random_state=args.random_state,
         vengeance=args.vengeance or args.brutal,
         brutal=args.brutal,
         k_factor=args.k_factor,

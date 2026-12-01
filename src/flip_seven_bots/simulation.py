@@ -33,17 +33,19 @@ def run(game: Game, *, stop: Callable[[Game], bool] | None = None) -> None:
 def play_game(
     bots: Sequence[Bot],
     *,
-    seed: int | None = None,
+    random_state: int | None = None,
     dealer: int = 0,
     rules: Rules | None = None,
 ) -> Game:
     """Play one game and return the finished game.
 
-    The seed controls the deck; bots are responsible for their own randomness.
+    ``random_state`` controls the deck; bots are responsible for their own randomness.
     ``dealer`` is a zero-based seat ID. The game's ``winners`` and players'
     ``total_score`` hold the result.
     """
-    game = Game(len(bots), rules=rules, seed=seed, dealer=dealer, bots=bots)
+    game = Game(
+        len(bots), rules=rules, random_state=random_state, dealer=dealer, bots=bots
+    )
     start_bots(game)
     run(game)
     end_bots(game)

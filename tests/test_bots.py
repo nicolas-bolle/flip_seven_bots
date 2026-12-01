@@ -1,17 +1,21 @@
-from pickle import dumps, loads
 from random import Random
 
+import numpy as np
 import pytest
 
 from flip_seven_bots.bots import (
+    EVWithBonus,
     ExpectedValueBot,
     RandomBot,
     ThresholdBot,
+    fresh,
     policies,
+    resolve,
     rollouts,
 )
-from flip_seven_bots.bots.registry import kinds, parse_config
+from flip_seven_bots.bots.library import PRESETS
 from flip_seven_bots.game import (
+    Bot,
     Card,
     CardType,
     ChooseTarget,
@@ -26,26 +30,16 @@ from flip_seven_bots.game import (
     Target,
     VengeanceRules,
 )
+from flip_seven_bots.tournament import play_tournament
 
 FLIP_THREE = Card(CardType.FLIP_THREE)
 FREEZE = Card(CardType.FREEZE)
 
 
-BOT_TEST_SPECS = {'threshold': 'threshold:30'}
-
-
-@pytest.mark.parametrize(
-    ('spec', 'name'), [('random', 'Random'), ('threshold:25', 'Threshold 25')]
-)
-def test_bot_config_preserves_display_name_when_pickled(spec: str, name: str) -> None:
-    config = loads(dumps(parse_config(spec)))
-    assert config.name == name
-
-
-@pytest.mark.parametrize('kind', [kind.key for kind in kinds()])
+@pytest.mark.parametrize('name', PRESETS)
 @pytest.mark.parametrize('mode', ['base', 'vengeance', 'brutal'])
-def test_registered_bots_play_legal_reproducible_games(kind: str, mode: str) -> None:
-    config = parse_config(BOT_TEST_SPECS.get(kind, kind))
+def test_preset_bots_play_legal_reproducible_games(name: str, mode: str) -> None:
+    config = resolve(name)
     rules = (
         Rules(target_score=25)
         if mode == 'base'
@@ -53,7 +47,7 @@ def test_registered_bots_play_legal_reproducible_games(kind: str, mode: str) -> 
     )
 
     def play() -> list[Move]:
-        game = Game(2, seed=13, rules=rules)
+        game = Game(2, random_state=13, rules=rules)
         bots = [config(1), config(2)]
         moves: list[Move] = []
         while not game.is_finished:
@@ -88,11 +82,11 @@ def flip_three_for_seat_one(*rest: Card) -> GameView:
 
 
 def test_random_bot_selects_legal_moves_reproducibly() -> None:
-    game = Game(3, seed=10)
+    game = Game(3, random_state=10)
     assert game.current_player is not None
     view = game.view(game.current_player)
-    first = RandomBot(seed=42)
-    second = RandomBot(seed=42)
+    first = RandomBot(random_state=42)
+    second = RandomBot(random_state=42)
 
     first_choices = [first.choose(view) for _ in range(10)]
     assert all(move in view.legal_moves for move in first_choices)
@@ -101,8 +95,8 @@ def test_random_bot_selects_legal_moves_reproducibly() -> None:
 
 def test_threshold_bot_hits_below_threshold_and_stays_at_threshold() -> None:
     view = holding_twelve()
-    assert ThresholdBot(13).choose(view) == Hit()
-    assert ThresholdBot(12).choose(view) == Stay()
+    assert ThresholdBot(threshold=13).choose(view) == Hit()
+    assert ThresholdBot(threshold=12).choose(view) == Stay()
 
 
 def test_threshold_bot_hits_when_it_cannot_stay() -> None:
@@ -110,11 +104,11 @@ def test_threshold_bot_hits_when_it_cannot_stay() -> None:
         1, deck=Deck.stacked([Card(CardType.ZERO), number(1)]), rules=VengeanceRules()
     )
     assert game.decision == HitOrStay(0, False)
-    assert ThresholdBot(0).choose(game.view(0)) == Hit()
+    assert ThresholdBot(threshold=0).choose(game.view(0)) == Hit()
 
 
 def test_threshold_bot_prefers_an_opponent() -> None:
-    assert ThresholdBot(30).choose(flip_three_for_seat_one()) == Target(0)
+    assert ThresholdBot(threshold=30).choose(flip_three_for_seat_one()) == Target(0)
 
 
 def test_preferring_an_opponent_targets_self_when_no_one_else_is_eligible() -> None:
@@ -123,7 +117,7 @@ def test_preferring_an_opponent_targets_self_when_no_one_else_is_eligible() -> N
 
 @pytest.mark.parametrize(
     'bot',
-    [RandomBot(), ThresholdBot(30), ExpectedValueBot()],
+    [RandomBot(), ThresholdBot(threshold=30), ExpectedValueBot()],
     ids=['random', 'threshold', 'expected'],
 )
 def test_bots_reject_views_whose_seat_is_not_deciding(
@@ -134,9 +128,61 @@ def test_bots_reject_views_whose_seat_is_not_deciding(
         bot.choose(GameView(view.state, view.rules, 0))
 
 
+class WeightsBot(Bot):
+    def __init__(self, *, weights: np.ndarray, random_state: int | None = None) -> None:
+        self.weights = weights
+
+    def choose(self, view: GameView) -> Move:
+        return view.legal_moves[0]
+
+
+def test_fresh_bot_shares_parameters_and_reseeds_game_state() -> None:
+    weights = np.arange(3.0)
+    prototype = WeightsBot(weights=weights)
+    copy = fresh(prototype, 5)
+    assert copy is not prototype and isinstance(copy, WeightsBot)
+    assert copy.weights is weights
+
+    reseeded = fresh(RandomBot(random_state=9), 1)
+    assert isinstance(reseeded, RandomBot)
+    assert reseeded._random.random() == Random(1).random()
+
+
+def test_fresh_rejects_bots_that_cannot_be_rebuilt() -> None:
+    class Unseeded(ThresholdBot):
+        def __init__(self) -> None:
+            super().__init__(threshold=30)
+
+    class Unstored(ThresholdBot):
+        def __init__(self, *, limit: int, random_state: int | None = None) -> None:
+            super().__init__(threshold=limit)
+
+    class Variadic(ThresholdBot):
+        def __init__(self, *args: int) -> None:
+            super().__init__(threshold=args[0])
+
+    class Positional(ThresholdBot):
+        def __init__(self, threshold: int, *, random_state: int | None = None) -> None:
+            super().__init__(threshold=threshold)
+
+    with pytest.raises(TypeError, match=r"store its parameter 'limit' as self\.limit"):
+        fresh(Unstored(limit=3), 1)
+    with pytest.raises(TypeError, match=r'must name each parameter, not take \*args'):
+        fresh(Variadic(3), 1)
+    with pytest.raises(TypeError, match='must accept random_state'):
+        fresh(Unseeded(), 1)
+    with pytest.raises(TypeError, match="'threshold' as a keyword-only argument"):
+        fresh(Positional(3), 1)
+    with pytest.raises(TypeError, match='bot factory'):
+        play_tournament(
+            {'a': Unstored(limit=3), 'b': ThresholdBot(threshold=30)}, games=1
+        )
+    assert repr(Unstored(limit=3)).startswith('<')
+
+
 def test_threshold_must_not_be_negative() -> None:
     with pytest.raises(ValueError, match='threshold'):
-        ThresholdBot(-1)
+        ThresholdBot(threshold=-1)
 
 
 def test_rollouts_target_self_with_flip_three_when_the_remaining_cards_are_safe() -> (
@@ -145,13 +191,13 @@ def test_rollouts_target_self_with_flip_three_when_the_remaining_cards_are_safe(
     # Seat 1 holds a 7 and the unseen cards are 8, 9, and 10 in some order, so
     # flipping three for itself is worth more than giving the cards to seat 0.
     view = flip_three_for_seat_one(number(8), number(9), number(10))
-    best = rollouts.best_move(view, ThresholdBot(0), samples=5, rng=Random(0))
+    best = rollouts.best_move(view, ThresholdBot(threshold=0), samples=5, rng=Random(0))
     assert best == Target(1)
 
 
 def test_rollouts_target_an_opponent_who_would_bust() -> None:
     view = flip_three_for_seat_one(*[number(4)] * 6)
-    best = rollouts.best_move(view, ThresholdBot(0), samples=5, rng=Random(0))
+    best = rollouts.best_move(view, ThresholdBot(threshold=0), samples=5, rng=Random(0))
     assert best == Target(0)
 
 
@@ -160,13 +206,16 @@ def test_rollouts_evaluate_hit_or_stay_decisions() -> None:
     game = Game(1, deck=Deck.stacked([number(7)] * 5))
     assert game.decision == HitOrStay(0, True)
     view = game.view(0)
-    assert rollouts.best_move(view, ThresholdBot(0), samples=3, rng=Random(0)) == Stay()
+    assert (
+        rollouts.best_move(view, ThresholdBot(threshold=0), samples=3, rng=Random(0))
+        == Stay()
+    )
 
 
 def test_rollouts_leave_the_view_unchanged() -> None:
     view = flip_three_for_seat_one(number(8), number(9), number(10))
     before = (view.state.mark(), [list(p.cards) for p in view.players], view.discard)
-    rollouts.best_move(view, ThresholdBot(0), samples=3, rng=Random(0))
+    rollouts.best_move(view, ThresholdBot(threshold=0), samples=3, rng=Random(0))
     assert (view.state.mark(), [list(p.cards) for p in view.players], view.discard) == (
         before
     )
@@ -174,7 +223,9 @@ def test_rollouts_leave_the_view_unchanged() -> None:
 
 def test_rollouts_need_at_least_one_sample() -> None:
     with pytest.raises(ValueError, match='samples'):
-        rollouts.best_move(holding_twelve(), ThresholdBot(0), samples=0, rng=Random(0))
+        rollouts.best_move(
+            holding_twelve(), ThresholdBot(threshold=0), samples=0, rng=Random(0)
+        )
 
 
 @pytest.mark.parametrize(
@@ -193,3 +244,33 @@ def test_expected_value_bot_compares_hit_average_with_current_score(
 
     assert policies.expected_hit_score(view, decision) == pytest.approx(expected)
     assert ExpectedValueBot().choose(view) == move
+
+
+@pytest.mark.parametrize(
+    ('bonuses', 'expected', 'move'),
+    [
+        ((0, 0, 0, 0, 0, 0), 4, Stay()),
+        ((0, 2, 0, 0, 0, 0), 5, Stay()),
+        ((0, 3, 0, 0, 0, 0), 5.5, Hit()),
+        ((100, 0, 100, 0, 0, 0), 4, Stay()),
+    ],
+    ids=['no-bonus', 'bonus-ties', 'bonus-beats-staying', 'other-counts-ignored'],
+)
+def test_ev_with_bonus_adds_the_bonus_for_the_resulting_card_count_unless_busting(
+    bonuses: tuple[float, ...], expected: float, move: Move
+) -> None:
+    # Holding a 5: drawing the other 5 busts (0, no bonus), while a 3 makes 8
+    # with two number cards.
+    game = Game(1, deck=Deck.stacked([number(5), number(5), number(3)]))
+    view = game.view(0)
+    decision = view.decision
+    assert isinstance(decision, HitOrStay)
+
+    assert policies.expected_hit_score(view, decision, bonuses) == pytest.approx(
+        expected
+    )
+    v1, v2, v3, v4, v5, v6 = bonuses
+    bot = EVWithBonus(
+        value_1=v1, value_2=v2, value_3=v3, value_4=v4, value_5=v5, value_6=v6
+    )
+    assert bot.choose(view) == move

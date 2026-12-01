@@ -6,9 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
-from flip_seven_bots.bots.registry import BotKind, Parameter, parse_config, register
-from flip_seven_bots.bots.specs import bot_spec, parse_bot
+from flip_seven_bots.bots import LoadedBot, RandomBot, ThresholdBot, resolve, save_bot
 from flip_seven_bots.game import VengeanceRules
 from flip_seven_bots.tournament import TournamentResult, play_tournament, run_tournament
 from flip_seven_bots.tournament.cli import (
@@ -21,13 +19,16 @@ from flip_seven_bots.tournament.cli import (
 def test_default_lineup_and_settings() -> None:
     options = parse_options([])
     assert list(options.bots) == [
-        'Random',
         'Threshold 20',
         'Threshold 30',
-        'Threshold 40',
         'Expected value',
+        'EV With Bonus',
     ]
-    assert (options.games, options.players_per_game, options.rules) == (500, None, None)
+    assert (options.games, options.players_per_game, options.rules) == (
+        1000,
+        None,
+        None,
+    )
     assert options.jobs == -1
     assert parse_options(['--jobs', '-1']).jobs == -1
     assert parse_options(['--jobs', '2']).jobs == 2
@@ -37,11 +38,11 @@ def test_bots_take_optional_names_and_duplicates_are_numbered() -> None:
     options = parse_options(
         [
             '--bot',
-            'threshold:20',
+            'threshold-20',
             '--bot',
-            'threshold:20',
+            'threshold-20',
             '--bot',
-            'careful=threshold:40',
+            'careful=threshold-40',
             '--bot',
             'random',
             '--brutal',
@@ -58,7 +59,8 @@ def test_bots_take_optional_names_and_duplicates_are_numbered() -> None:
         'Random',
     ]
     careful = options.bots['careful']
-    assert isinstance(careful, ThresholdBot) and careful.threshold == 40
+    assert isinstance(careful, LoadedBot) and careful.source == 'threshold-40'
+    assert isinstance(careful.bot, ThresholdBot) and careful.bot.threshold == 40
     assert isinstance(options.rules, VengeanceRules) and options.rules.brutal
     assert (
         options.describe() == '4 bots, 7 games of 3 players, With a Vengeance (Brutal)'
@@ -70,6 +72,7 @@ def test_bots_take_optional_names_and_duplicates_are_numbered() -> None:
     [
         ['--bot', 'random'],
         ['--bot', 'chess', '--bot', 'random'],
+        ['--bot', 'threshold:20', '--bot', 'random'],
         ['--bot', '=random', '--bot', 'random'],
         ['--games', '0'],
         ['--jobs', '0'],
@@ -83,6 +86,7 @@ def test_bots_take_optional_names_and_duplicates_are_numbered() -> None:
     ids=[
         'one-bot',
         'unknown',
+        'old-spec',
         'blank-name',
         'no-games',
         'no-workers',
@@ -106,12 +110,12 @@ def test_run_prints_progress_and_summary_and_saves_results(
         parse_options(
             [
                 '--bot',
-                'threshold:10',
+                'threshold-20',
                 '--bot',
-                'threshold:30',
+                'mine=threshold-30',
                 '--games',
                 '3',
-                '--seed',
+                '--random-state',
                 '1',
                 '--output',
                 str(tmp_path / 'out'),
@@ -121,16 +125,19 @@ def test_run_prints_progress_and_summary_and_saves_results(
     )
     out, err = capsys.readouterr()
     assert out.startswith('2 bots, 3 games of 2 players, Flip 7\n')
-    assert 'win_rate' in out and 'Threshold 30' in out and '95% interval' in out
+    assert 'win_rate' in out and 'mine' in out and '95% interval' in out
     assert 'Tournament' in err and '3/3' in err
     games = pd.read_csv(tmp_path / 'out' / 'games.csv')
     summary = pd.read_csv(tmp_path / 'out' / 'summary.csv', index_col='player')
     assert len(games) == 6 and len(summary) == 2
     settings = json.loads((tmp_path / 'out' / 'settings.json').read_text())
-    assert settings['seed'] == 1 and settings['games_played'] == 3
+    assert settings['random_state'] == 1 and settings['games_played'] == 3
     assert settings['bots'] == {
-        'Threshold 10': 'threshold:10',
-        'Threshold 30': 'threshold:30',
+        'Threshold 20': {
+            'source': 'threshold-20',
+            'sha256': resolve('threshold-20').sha256,
+        },
+        'mine': {'source': 'threshold-30', 'sha256': resolve('threshold-30').sha256},
     }
     assert 'git_commit' in settings
     assert (tmp_path / 'out' / 'ratings.html').exists()
@@ -138,10 +145,10 @@ def test_run_prints_progress_and_summary_and_saves_results(
 
 
 def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
-    bots = {'a': ThresholdBot(10), 'b': ThresholdBot(30)}
+    bots = {'a': ThresholdBot(threshold=10), 'b': ThresholdBot(threshold=30)}
     with pytest.raises(ValueError, match='games'):
         play_tournament(bots, games=0)
-    records = play_tournament(bots, games=3, seed=4)
+    records = play_tournament(bots, games=3, random_state=4)
     first = next(records)
     assert first.game == 1 and sorted(first.players) == ['a', 'b']
     rest = list(records)
@@ -149,36 +156,28 @@ def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
         [first, *rest], list(bots), initial_rating=1500
     )
     direct = run_tournament(
-        {'a': ThresholdBot(10), 'b': ThresholdBot(30)}, games=3, seed=4, progress=False
+        {'a': ThresholdBot(threshold=10), 'b': ThresholdBot(threshold=30)},
+        games=3,
+        random_state=4,
+        progress=False,
     )
     pd.testing.assert_frame_equal(rebuilt.games, direct.games)
     pd.testing.assert_frame_equal(rebuilt.summary, direct.summary)
 
 
-@pytest.mark.parametrize('bot', [RandomBot(), ThresholdBot(25), ExpectedValueBot()])
-def test_bot_specs_round_trip(bot: RandomBot | ThresholdBot | ExpectedValueBot) -> None:
-    rebuilt = parse_bot(bot_spec(bot))[1]
-    assert type(rebuilt) is type(bot)
-    assert bot_spec(rebuilt) == bot_spec(bot)
-
-
-def test_bot_spec_accepts_configs_and_rejects_other_factories() -> None:
-    assert bot_spec(parse_config('threshold:25')) == 'threshold:25'
-    with pytest.raises(TypeError, match='bot factory'):
-        bot_spec(RandomBot)
-    with pytest.raises(TypeError, match='bot factory'):
-        bot_spec(lambda seed: RandomBot(seed))
-
-
 def test_rating_options_reach_the_tournament() -> None:
-    options = parse_options(['--games', '9', '--constant-k', '--seed', '2'])
+    options = parse_options(['--games', '9', '--constant-k', '--random-state', '2'])
     assert options.k_half_life is None
-    assert options.describe() == '5 bots, 9 games of 5 players, Flip 7'
+    assert options.describe() == '4 bots, 9 games of 4 players, Flip 7'
     assert parse_options(['--k-half-life', '20']).k_half_life == 20
 
     fast = replace(
         options,
-        bots={'a': ThresholdBot(10), 'b': ThresholdBot(30), 'c': ThresholdBot(20)},
+        bots={
+            'a': ThresholdBot(threshold=10),
+            'b': ThresholdBot(threshold=30),
+            'c': ThresholdBot(threshold=20),
+        },
     )
     result = fast.run(progress=False)
     assert result.games['game'].max() == 9
@@ -186,56 +185,50 @@ def test_rating_options_reach_the_tournament() -> None:
     assert fast.result(list(fast.start())).games.equals(result.games)
 
 
-def test_registered_bot_parameters_are_listed_and_parseable(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_bots_command_lists_presets_and_user_bots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from flip_seven_bots.bots import registry
     from flip_seven_bots.cli import main
 
-    class Configurable(ThresholdBot):
-        def __init__(self, *, seed: int | None, threshold: int, bonus: int) -> None:
-            super().__init__(threshold)
-            self.bonus = bonus
-
-    monkeypatch.setattr(registry, '_KINDS', dict(registry._KINDS))
-    register(
-        BotKind(
-            'configurable',
-            Configurable,
-            (Parameter('threshold', int), Parameter('bonus', int)),
-            Configurable,
-            'Configured bot',
-        )
-    )
+    monkeypatch.chdir(tmp_path)
+    save_bot(ThresholdBot(threshold=27), tmp_path / 'bots' / 't27.toml')
+    (tmp_path / 'bots' / 'broken.toml').write_text('kind = "nope"')
     main(['bots'])
     listing = capsys.readouterr().out.splitlines()
-    assert 'random' in listing
-    assert 'threshold (parameters: threshold)' in listing
-    assert 'configurable (parameters: threshold, bonus)' in listing
+    assert listing[0] == 'random  random  preset'
+    assert listing[2] == 'threshold-30  threshold  preset'
+    assert listing[-1] == f't27  threshold  {Path("bots", "t27.toml")}'
+    broken = Path('bots', 'broken.toml')
+    assert listing[-2].startswith(f'broken  {broken}  (invalid: {broken}: unknown kind')
 
-    with pytest.raises(
-        ValueError, match='missing required parameters.*threshold, bonus'
-    ):
-        parse_bot('configurable')
-    with pytest.raises(ValueError, match='missing required parameters.*bonus'):
-        parse_bot('configurable:threshold=12')
+    save_bot(RandomBot(), tmp_path / 'bots' / 'random.toml')
+    with pytest.raises(SystemExit):
+        main(['bots'])
+    assert "'random' is used by both" in capsys.readouterr().err
 
-    name, _ = parse_bot('configurable:threshold=12,bonus=3')
-    assert name == 'Configured bot'
 
-    options = parse_options(
-        ['--bot', 'example=configurable:threshold=12,bonus=3', '--bot', 'random']
+def test_saved_settings_describe_bot_instances_and_factories(tmp_path: Path) -> None:
+    from flip_seven_bots.tournament.cli import save_results
+
+    def factory(random_state: int | None) -> RandomBot:
+        return RandomBot(random_state=random_state)
+
+    options = replace(
+        parse_options(['--games', '1', '--jobs', '1']),
+        bots={'t': ThresholdBot(threshold=30), 'r': factory},
     )
-    bot = options.bots['example']
-    assert isinstance(bot, Configurable)
-    assert (bot.threshold, bot.bonus) == (12, 3)
-    assert bot_spec(bot) == 'configurable:threshold=12,bonus=3'
+    save_results(options.run(progress=False), tmp_path, options)
+    bots = json.loads((tmp_path / 'settings.json').read_text())['bots']
+    assert bots['t'] == {'bot': 'ThresholdBot(threshold=30)'}
+    assert bots['r'] == {'factory': repr(factory)}
 
 
 def test_trace_reports_seeded_bot_decisions(capsys: pytest.CaptureFixture[str]) -> None:
     from flip_seven_bots.cli import main
 
-    args = ['trace', '--bot', 'threshold:0', '--bot', 'random', '--seed', '7']
+    args = ['trace', '--bot', 'threshold-20', '--bot', 'random', '--random-state', '7']
     main(args)
     first = capsys.readouterr().out
     main(args)
@@ -312,7 +305,7 @@ def test_unified_tournament_dispatches_gui_and_terminal(
     )
     main(['tournament', '--games', '2'])
     main(['tournament', '--gui', '--setup', '--games', '3'])
-    main(['compare', 'random', 'threshold:20', '--gui', '--games', '4'])
+    main(['compare', 'random', 'threshold-20', '--gui', '--games', '4'])
     main(['tournament'])
     assert [call[0] for call in calls] == ['terminal', 'gui', 'gui', 'gui']
     assert [call[1].games for call in calls[:3]] == [2, 3, 4]
@@ -359,23 +352,3 @@ def test_invalid_launch_flags_are_rejected(
 def test_settings_parser_rejects_window_flags() -> None:
     with pytest.raises(SystemExit):
         parse_options(['--gui'])
-
-
-def test_bot_spec_round_trips_reserved_text_characters(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from flip_seven_bots.bots import registry
-
-    class TextBot(ThresholdBot):
-        def __init__(self, *, seed: int | None, label: str) -> None:
-            super().__init__(0)
-            self.label = label
-
-    monkeypatch.setattr(registry, '_KINDS', dict(registry._KINDS))
-    register(BotKind('text', TextBot, (Parameter('label', str),), TextBot, 'Text'))
-    bot = parse_bot('text:hello%2Cworld%3Dyes')[1]
-    assert isinstance(bot, TextBot) and bot.label == 'hello,world=yes'
-    assert bot_spec(bot) == 'text:hello%2Cworld%3Dyes'
-    empty = parse_bot('text:')[1]
-    assert isinstance(empty, TextBot) and empty.label == ''
-    assert bot_spec(empty) == 'text:label='
