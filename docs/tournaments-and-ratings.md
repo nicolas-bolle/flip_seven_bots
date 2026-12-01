@@ -5,9 +5,9 @@ A tournament plays many complete games between named bots and rates them.
 ## Run a tournament
 
 ```shell
-uv run flip7 tournament --bot random --bot careful=threshold:25 \
+uv run flip7 tournament --bot random --bot careful=threshold-20 \
     --games 500 --seed 7 --jobs 4 --output results
-uv run flip7 compare expected threshold:30 --games 500 --seed 7
+uv run flip7 compare expected threshold-30 --games 500 --seed 7
 uv run flip7 tournament  # open the setup window
 ```
 
@@ -44,8 +44,11 @@ bots to draw all randomness from their seed; a bot that uses another random
 source must seed it itself. Without a seed, the run can't be repeated, even
 from saved settings.
 
-`--output` saves `settings.json` with the bot specs, seed, settings, and source
-revision, so a saved run records how to reproduce it.
+`--output` saves `settings.json` with the seed, settings, and source revision,
+so a saved run records how to reproduce it. Each bot is recorded by the name or
+path it was given with and a SHA-256 hash of its file, which shows whether a
+bot file has changed since; a bot passed from Python is recorded by its
+`repr`.
 
 ## Parallel runs
 

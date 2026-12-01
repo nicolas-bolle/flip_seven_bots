@@ -36,8 +36,8 @@ print(result.winners, [player.total_score for player in result.players])
 
 ## Guides
 
-- [Write and test a bot](docs/writing-bots.md): create, register, compare, and
-  debug your own bot.
+- [Write and test a bot](docs/writing-bots.md): create, register, save,
+  compare, and debug your own bot.
 - [Commands](docs/cli.md): every `flip7` command, in the terminal and in
   windows.
 - [Tournaments and ratings](docs/tournaments-and-ratings.md): run reproducible

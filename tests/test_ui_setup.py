@@ -1,10 +1,11 @@
 from collections.abc import Iterator
+from pathlib import Path
 
 import pygame
 import pytest
 
-from flip_seven_bots.bots import ExpectedValueBot, ThresholdBot
-from flip_seven_bots.gui.play.options import MAX_PLAYERS
+from flip_seven_bots.bots import ExpectedValueBot, ThresholdBot, save_bot
+from flip_seven_bots.gui.play.options import MAX_PLAYERS, bot_seat
 from flip_seven_bots.gui.play.setup_scene import (
     ADD_BUTTON,
     BRUTAL_BUTTON,
@@ -52,25 +53,26 @@ def test_setup_starts_a_base_game_with_the_default_seats() -> None:
     assert isinstance(scene.result.seats[2].bot, ExpectedValueBot)
 
 
-def test_setup_edits_mode_seats_and_parameters() -> None:
+def test_setup_edits_mode_and_seats_and_cycles_bot_names() -> None:
     scene = SetupScene()
     click(scene, VENGEANCE_BUTTON)
     click(scene, BRUTAL_BUTTON)
     replace_field(scene, _row_rects(0)[0], 'Ann')
     replace_field(scene, _row_rects(1)[0], 'Ann')
-    replace_field(scene, _row_rects(1)[2], '25')
-    click(scene, _row_rects(2)[3])
+    click(scene, _row_rects(1)[1])  # threshold-30 -> threshold-40
+    click(scene, _row_rects(2)[2])
     click(scene, ADD_BUTTON)
-    for _ in range(3):  # human -> random -> threshold -> expected value
+    for _ in range(5):  # human -> random -> threshold-20, -30, -40 -> expected
         click(scene, _row_rects(2)[1])
     click(scene, START_BUTTON)
 
     assert scene.result is not None
     assert scene.result.vengeance and scene.result.brutal
-    assert [seat.name for seat in scene.result.seats] == ['Ann 1', 'Ann 2', 'Player 3']
-    assert isinstance(scene.result.seats[1].bot, ThresholdBot)
-    assert scene.result.seats[1].bot.threshold == 25
-    assert isinstance(scene.result.seats[2].bot, ExpectedValueBot)
+    seats = scene.result.seats
+    assert [seat.name for seat in seats] == ['Ann 1', 'Ann 2', 'Player 3']
+    assert [seat.source for seat in seats] == [None, 'threshold-40', 'expected']
+    assert isinstance(seats[1].bot, ThresholdBot) and seats[1].bot.threshold == 40
+    assert isinstance(seats[2].bot, ExpectedValueBot)
 
 
 def test_setup_validates_names_and_player_limit() -> None:
@@ -84,17 +86,18 @@ def test_setup_validates_names_and_player_limit() -> None:
     assert len(scene.players) == MAX_PLAYERS
 
 
-def test_switching_to_threshold_requires_a_value() -> None:
-    scene = SetupScene()
-    _, kind, parameter, _ = _row_rects(0)
-    click(scene, kind)  # human -> random
-    click(scene, kind)  # random -> threshold
+def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / 'mine.toml')
+    save_bot(ThresholdBot(27), path)
+    scene = SetupScene([bot_seat(f'Mine={path}')])
+    bot = _row_rects(0)[1]
+    for _ in range(7):  # human, five presets, then back to the file
+        click(scene, bot)
+    assert scene.players[0].bot == path
+
+    Path(path).write_text('kind = "threshold"')
     click(scene, START_BUTTON)
     assert scene.result is None
-    assert scene.error == "missing required parameters for 'threshold': threshold"
-
-    replace_field(scene, parameter, '21')
-    click(scene, START_BUTTON)
-    assert scene.result is not None
-    assert isinstance(scene.result.seats[0].bot, ThresholdBot)
-    assert scene.result.seats[0].bot.threshold == 21
+    assert scene.error == f'{path}: missing parameters: threshold'

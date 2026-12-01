@@ -9,7 +9,13 @@ from unittest.mock import Mock
 import pygame
 import pytest
 
-from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
+from flip_seven_bots.bots import (
+    ExpectedValueBot,
+    LoadedBot,
+    RandomBot,
+    ThresholdBot,
+    save_bot,
+)
 from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.gui.tournament import app, run_scene
 from flip_seven_bots.gui.tournament.run_scene import (
@@ -63,9 +69,14 @@ def replace_field(scene: TournamentSetupScene, rect: pygame.Rect, value: str) ->
 
 def quick_options(**changes: object) -> TournamentOptions:
     options = parse_options(
-        ['--bot', 'threshold:10', '--bot', 'threshold:30', '--games', '5']
+        ['--bot', 'threshold-20', '--bot', 'threshold-30', '--games', '5']
     )
     return replace(options, **({'jobs': 1} | changes))
+
+
+def prototype(bot: object) -> Bot:
+    assert isinstance(bot, LoadedBot)
+    return bot.bot
 
 
 def wait_until(
@@ -90,11 +101,12 @@ def test_setup_starts_with_the_gui_defaults() -> None:
         'Threshold 40',
         'Expected value',
     ]
-    assert isinstance(scene.result.bots['Random'], RandomBot)
+    bots = {name: prototype(bot) for name, bot in scene.result.bots.items()}
+    assert isinstance(bots['Random'], RandomBot)
     for threshold in (20, 30, 40):
-        bot = scene.result.bots[f'Threshold {threshold}']
+        bot = bots[f'Threshold {threshold}']
         assert isinstance(bot, ThresholdBot) and bot.threshold == threshold
-    assert isinstance(scene.result.bots['Expected value'], ExpectedValueBot)
+    assert isinstance(bots['Expected value'], ExpectedValueBot)
     assert scene.result.games == 500 and scene.result.players_per_game is None
     assert scene.result.jobs == -1
 
@@ -106,10 +118,10 @@ def test_terminal_and_gui_share_defaults_without_overriding_explicit_options() -
     assert list(terminal.bots) == list(defaults.bots)
 
     gui = parse_launch(
-        ['--gui', '--games', '25', '--bot', 'random', '--bot', 'threshold:10']
+        ['--gui', '--games', '25', '--bot', 'random', '--bot', 'threshold-20']
     ).options
     assert gui.games == 25
-    assert list(gui.bots) == ['Random', 'Threshold 10']
+    assert list(gui.bots) == ['Random', 'Threshold 20']
 
 
 def test_setup_edits_bots_mode_and_numbers() -> None:
@@ -121,7 +133,7 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
                 '--bot',
                 'random',
                 '--bot',
-                'threshold:30',
+                'threshold-30',
                 '--bot',
                 'expected',
             ]
@@ -132,11 +144,7 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
     replace_field(scene, TABLE_FIELD, '2')
     replace_field(scene, SEED_FIELD, '7x')  # non-digits are ignored
     replace_field(scene, JOBS_FIELD, '2')
-    click(scene, _row_rects(0)[1])  # random -> threshold
-    click(scene, START_BUTTON)
-    assert scene.result is None
-    assert scene.error == "missing required parameters for 'threshold': threshold"
-    replace_field(scene, _row_rects(0)[2], '15')
+    click(scene, _row_rects(0)[1])  # random -> threshold-20
     replace_field(scene, _row_rects(2)[0], 'Threshold 30')
     click(scene, ADD_BUTTON)
     scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
@@ -149,12 +157,31 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
         'Threshold 30 2',
         'Threshold 30 3',
     ]
-    assert isinstance(result.bots['Random'], ThresholdBot)
-    assert result.bots['Random'].threshold == 15
-    assert isinstance(result.bots['Threshold 30 2'], ExpectedValueBot)
+    random_row = prototype(result.bots['Random'])
+    assert isinstance(random_row, ThresholdBot) and random_row.threshold == 20
+    assert isinstance(prototype(result.bots['Threshold 30 2']), ExpectedValueBot)
+    added = result.bots['Threshold 30 3']
+    assert isinstance(added, LoadedBot) and added.source == 'threshold-30'
     assert (result.games, result.players_per_game, result.seed) == (12, 2, 7)
     assert result.jobs == 2
     assert result.vengeance and not result.brutal and result.k_factor == 16
+
+
+def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / 'mine.toml')
+    save_bot(ThresholdBot(27), path)
+    scene = TournamentSetupScene(parse_options(['--bot', path, '--bot', 'random']))
+    bot = _row_rects(0)[1]
+    for _ in range(6):  # five presets, then back to the file
+        click(scene, bot)
+    assert scene.bots[0].source == path
+
+    Path(path).write_text('kind = "threshold"')
+    click(scene, START_BUTTON)
+    assert scene.result is None
+    assert scene.error == f'{path}: missing parameters: threshold'
 
 
 def test_setup_accepts_automatic_workers_and_rejects_invalid_counts() -> None:
@@ -176,7 +203,7 @@ def test_setup_limits_bot_count() -> None:
         click(scene, ADD_BUTTON)
     assert len(scene.bots) == MAX_BOTS
     for _ in range(MAX_BOTS):
-        click(scene, _row_rects(0)[3])
+        click(scene, _row_rects(0)[2])
     assert len(scene.bots) == 2
 
 

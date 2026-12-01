@@ -29,6 +29,8 @@ class Seat:
     name: str
     bot: Bot | None = None
     """The bot playing this seat, or ``None`` for the human player."""
+    source: str | None = None
+    """The bot name or path the bot was loaded from, for the setup screen."""
 
 
 class Table:

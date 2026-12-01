@@ -1,13 +1,23 @@
 """Persist tournament results and reproducibility information."""
 
 import json
+from dataclasses import is_dataclass
 from pathlib import Path
 
-from flip_seven_bots.bots.specs import bot_spec
+from flip_seven_bots.bots.base import Bot, BotFactory
+from flip_seven_bots.bots.files import LoadedBot
 from flip_seven_bots.provenance import git_commit
 
 from .config import TournamentOptions
 from .core import TournamentResult
+
+
+def _describe(bot: Bot | BotFactory) -> dict[str, str]:
+    if isinstance(bot, LoadedBot):
+        return {'source': bot.source, 'sha256': bot.sha256}
+    if isinstance(bot, Bot) and is_dataclass(bot):
+        return {'bot': repr(bot)}
+    return {'factory': repr(bot)}
 
 
 def save_results(
@@ -16,9 +26,8 @@ def save_results(
     """Write result CSVs and, when provided, settings and optional plots."""
     metadata = None
     if options is not None:
-        specs = {name: bot_spec(bot) for name, bot in options.bots.items()}
         metadata = {
-            'bots': specs,
+            'bots': {name: _describe(bot) for name, bot in options.bots.items()},
             'games_requested': options.games,
             'games_played': int(result.games['game'].nunique()),
             'players_per_game': options.players_per_game,

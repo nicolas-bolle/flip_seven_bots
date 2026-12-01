@@ -7,6 +7,7 @@ from collections.abc import Generator, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
+from functools import partial
 from random import Random
 from typing import TYPE_CHECKING
 
@@ -15,8 +16,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from tqdm.auto import tqdm
 
-from flip_seven_bots.bots.base import Bot
-from flip_seven_bots.bots.registry import config_for
+from flip_seven_bots.bots.base import Bot, fresh
 from flip_seven_bots.game import MAX_PLAYERS, Rules
 from flip_seven_bots.simulation import play_game
 
@@ -162,6 +162,11 @@ class TournamentResult:
         return cls(played, _summarize(played, list(players), fitted, elo))
 
 
+def _prototype_factory(bot: Bot) -> BotFactory:
+    fresh(bot, None)  # Reject unsuitable bots before any game is played.
+    return partial(fresh, bot)
+
+
 def max_table_size(bot_count: int) -> int:
     """Largest table for ``bot_count`` bots, which is also the default table size."""
     return min(bot_count, MAX_PLAYERS)
@@ -204,7 +209,7 @@ def play_tournament(
         if sys.platform == 'win32':
             jobs = min(jobs, 61)
     factories = {
-        name: config_for(bot)
+        name: _prototype_factory(bot)
         if isinstance(bot, Bot) and not isinstance(bot, type)
         else bot
         for name, bot in bots.items()
@@ -286,8 +291,9 @@ def run_tournament(
     Each game seats ``players_per_game`` bots (default: all of them, up to
     ``MAX_PLAYERS``), chosen and ordered at random. ``seed`` controls seating,
     decks, and bot seeds.
-    Each game constructs fresh bots from factories accepting a seed. Registered
-    bot instances are also accepted as configurations. Factories and rules
+    Each game constructs fresh bots from factories accepting a seed. Dataclass
+    bot instances are also accepted as prototypes and copied with ``fresh``
+    for each game. Factories, prototypes, and rules
     must be picklable when multiple workers are used. ``jobs=-1`` (the default)
     uses all available CPUs, up to the number of games; ``jobs=1`` runs locally.
 

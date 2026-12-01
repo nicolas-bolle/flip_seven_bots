@@ -1,5 +1,6 @@
 """Simple baseline bots for experiments."""
 
+from dataclasses import InitVar, dataclass, field
 from random import Random
 from typing import assert_never
 
@@ -23,10 +24,14 @@ from .policies import (
 )
 
 
+@dataclass(eq=False)
 class RandomBot(Bot):
     """Choose uniformly among legal moves, using an independent random seed."""
 
-    def __init__(self, seed: int | None = None):
+    seed: InitVar[int | None] = None
+    _random: Random = field(init=False, repr=False)
+
+    def __post_init__(self, seed: int | None) -> None:
         self._random = Random(seed)
 
     def choose(self, view: GameView) -> Move:
@@ -34,6 +39,7 @@ class RandomBot(Bot):
         return random_legal(view, self._random)
 
 
+@dataclass(eq=False)
 class ThresholdBot(Bot):
     """Stay at the threshold round score and otherwise hit when possible.
 
@@ -41,10 +47,12 @@ class ThresholdBot(Bot):
     and the Flip 7 bonus, choose the first legal move.
     """
 
-    def __init__(self, threshold: int):
-        if threshold < 0:
+    threshold: int
+    seed: InitVar[int | None] = None
+
+    def __post_init__(self, seed: int | None) -> None:
+        if self.threshold < 0:
             raise ValueError('threshold must not be negative')
-        self.threshold = threshold
 
     def choose(self, view: GameView) -> Move:
         """Apply the threshold or choose a legal move for a card effect."""
@@ -60,6 +68,7 @@ class ThresholdBot(Bot):
                 assert_never(decision)
 
 
+@dataclass(eq=False)
 class ExpectedValueBot(Bot):
     """Hit or stay to maximize the expected round score one card ahead.
 
@@ -67,6 +76,8 @@ class ExpectedValueBot(Bot):
     over the cards that could be drawn. Target choices prefer another player,
     and card and bonus choices take the first legal move.
     """
+
+    seed: InitVar[int | None] = None
 
     def choose(self, view: GameView) -> Move:
         """Compare expected scores for hit/stay; use simple rules for card effects."""

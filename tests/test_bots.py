@@ -1,17 +1,21 @@
-from pickle import dumps, loads
+from dataclasses import InitVar, dataclass
 from random import Random
 
+import numpy as np
 import pytest
 
 from flip_seven_bots.bots import (
     ExpectedValueBot,
     RandomBot,
     ThresholdBot,
+    fresh,
     policies,
+    resolve,
     rollouts,
 )
-from flip_seven_bots.bots.registry import kinds, parse_config
+from flip_seven_bots.bots.library import PRESETS
 from flip_seven_bots.game import (
+    Bot,
     Card,
     CardType,
     ChooseTarget,
@@ -26,26 +30,16 @@ from flip_seven_bots.game import (
     Target,
     VengeanceRules,
 )
+from flip_seven_bots.tournament import play_tournament
 
 FLIP_THREE = Card(CardType.FLIP_THREE)
 FREEZE = Card(CardType.FREEZE)
 
 
-BOT_TEST_SPECS = {'threshold': 'threshold:30'}
-
-
-@pytest.mark.parametrize(
-    ('spec', 'name'), [('random', 'Random'), ('threshold:25', 'Threshold 25')]
-)
-def test_bot_config_preserves_display_name_when_pickled(spec: str, name: str) -> None:
-    config = loads(dumps(parse_config(spec)))
-    assert config.name == name
-
-
-@pytest.mark.parametrize('kind', [kind.key for kind in kinds()])
+@pytest.mark.parametrize('name', PRESETS)
 @pytest.mark.parametrize('mode', ['base', 'vengeance', 'brutal'])
-def test_registered_bots_play_legal_reproducible_games(kind: str, mode: str) -> None:
-    config = parse_config(BOT_TEST_SPECS.get(kind, kind))
+def test_preset_bots_play_legal_reproducible_games(name: str, mode: str) -> None:
+    config = resolve(name)
     rules = (
         Rules(target_score=25)
         if mode == 'base'
@@ -132,6 +126,43 @@ def test_bots_reject_views_whose_seat_is_not_deciding(
     view = flip_three_for_seat_one()
     with pytest.raises(ValueError, match='no legal moves'):
         bot.choose(GameView(view.state, view.rules, 0))
+
+
+@dataclass(eq=False)
+class WeightsBot(Bot):
+    weights: np.ndarray
+    seed: InitVar[int | None] = None
+
+    def choose(self, view: GameView) -> Move:
+        return view.legal_moves[0]
+
+
+def test_fresh_bot_shares_parameters_and_reseeds_game_state() -> None:
+    weights = np.arange(3.0)
+    prototype = WeightsBot(weights)
+    copy = fresh(prototype, 5)
+    assert copy is not prototype and isinstance(copy, WeightsBot)
+    assert copy.weights is weights
+
+    reseeded = fresh(RandomBot(9), 1)
+    assert isinstance(reseeded, RandomBot)
+    assert reseeded._random.random() == Random(1).random()
+
+
+def test_fresh_rejects_bots_that_are_not_seedable_dataclasses() -> None:
+    class Plain(ThresholdBot):
+        def __init__(self) -> None:
+            super().__init__(30)
+
+    class Undeclared(Bot):
+        def choose(self, view: GameView) -> Move:
+            return view.legal_moves[0]
+
+    for bot in (Plain(), Undeclared()):
+        with pytest.raises(TypeError, match='bot factory'):
+            fresh(bot, 1)
+    with pytest.raises(TypeError, match='bot factory'):
+        play_tournament({'a': Undeclared(), 'b': ThresholdBot(30)}, games=1)
 
 
 def test_threshold_must_not_be_negative() -> None:

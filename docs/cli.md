@@ -8,19 +8,22 @@ to any command for its full options.
 | `flip7 play` | Play a game in a window |
 | `flip7 tournament` | Open tournament setup, or pass options to run a tournament in terminal |
 | `flip7 compare A B` | Rate two bots against each other |
-| `flip7 bots` | List available bots and their required parameter names |
+| `flip7 bots` | List bot names, with each bot's kind and where it comes from |
 | `flip7 trace` | Print one bot's decisions during a game |
 | `flip7 replay REPORT` | Rebuild a game from a bug report |
 
-Bots are given as specs such as `random`, `threshold:25` or
-`rival=threshold:25`. All parameters of a configurable bot must be supplied;
-see [Included bots](reference.md#included-bots).
+Bots are given by name, such as `threshold-30`, or by the path of a bot file,
+such as `runs/champion.toml`. Prefix a display name with `=`, as in
+`rival=threshold-30`. Names cover the bundled presets (see
+[Included bots](reference.md#included-bots)) and every `.toml` file in a `bots/`
+folder in the working directory; see
+[Write and test a bot](writing-bots.md#2-register-it-and-save-a-bot-file).
 
 ## Play
 
 ```shell
 uv run flip7 play                                  # setup window
-uv run flip7 play --human Ann --bot rival=threshold:25 --seed 7
+uv run flip7 play --human Ann --bot rival=threshold-30 --seed 7
 uv run flip7 play --vengeance --human Ann --bot random
 ```
 
@@ -28,9 +31,9 @@ uv run flip7 play --vengeance --human Ann --bot random
 
 ```shell
 uv run flip7 tournament                            # setup window
-uv run flip7 tournament --bot random --bot careful=threshold:25 \
+uv run flip7 tournament --bot random --bot careful=threshold-20 \
     --games 200 --seed 7 --jobs 2 --output results --plots
-uv run flip7 compare random threshold:25 --games 200 --seed 7
+uv run flip7 compare random threshold-30 --games 200 --seed 7
 ```
 
 - `compare A B` is shorthand for `tournament --bot A --bot B` and accepts the
@@ -39,7 +42,7 @@ uv run flip7 compare random threshold:25 --games 200 --seed 7
   window. The default, `-1`, uses all available CPUs; use `1` for sequential
   execution. The tournament setup window also has a Workers field.
 - `--output DIR` saves `games.csv`, `summary.csv`, and `settings.json` (bot
-  specs, seed, settings, and source revision). Existing files are overwritten.
+  sources and file hashes, seed, settings, and source revision). Existing files are overwritten.
 - `--plots` also saves HTML plots, and requires `--output`. `--quiet` hides the
   terminal progress bar.
 - Supply `--seed` if the run must be repeatable.
@@ -61,7 +64,7 @@ save a bug report with replay data.
 
 ```shell
 uv run flip7 bots
-uv run flip7 trace --bot threshold:25 --bot random --seat 0 --seed 7 --step
+uv run flip7 trace --bot threshold-30 --bot random --seat 0 --seed 7 --step
 uv run flip7 replay bug_reports/report.md --moves 10
 ```
 

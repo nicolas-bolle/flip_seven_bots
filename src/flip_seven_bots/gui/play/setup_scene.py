@@ -1,19 +1,18 @@
 """Interactive game and player setup."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pygame
 
-from flip_seven_bots.bots.registry import config_for, kinds
-
+from ..common.bot_choices import bot_choices, bot_label, next_choice
 from ..common.theme import ACCENT, BACKGROUND, MUTED, TEXT
 from ..common.widgets import draw_button, draw_field, draw_text
 from .options import (
     MAX_PLAYERS,
-    _bot_seat,
     _human_seat,
     _number_duplicates,
+    bot_seat,
     default_seats,
 )
 from .table import Seat
@@ -24,14 +23,13 @@ BRUTAL_BUTTON = pygame.Rect(710, 150, 270, 52)
 ADD_BUTTON = pygame.Rect(90, 735, 220, 52)
 START_BUTTON = pygame.Rect(1000, 790, 190, 60)
 MAX_NAME_LENGTH = 24
-MAX_PARAMETER_LENGTH = 100
 
 
 @dataclass
 class _PlayerSetting:
     name: str
-    kind: str
-    parameter: str = ''
+    bot: str | None = None
+    """Bot name or path, or ``None`` for a human."""
 
 
 @dataclass(frozen=True)
@@ -45,17 +43,17 @@ class SetupResult:
 
 def _initial_player(seat: Seat) -> _PlayerSetting:
     if seat.bot is None:
-        return _PlayerSetting(seat.name, 'human')
-    kind, _, parameter = config_for(seat.bot).spec.partition(':')
-    return _PlayerSetting(seat.name, kind, parameter)
+        return _PlayerSetting(seat.name)
+    if seat.source is None:
+        raise TypeError(f'seat {seat.name!r} needs the bot name or path it came from')
+    return _PlayerSetting(seat.name, seat.source)
 
 
-def _row_rects(index: int) -> tuple[pygame.Rect, pygame.Rect, pygame.Rect, pygame.Rect]:
+def _row_rects(index: int) -> tuple[pygame.Rect, pygame.Rect, pygame.Rect]:
     y = 308 + index * 42
     return (
         pygame.Rect(90, y, 320, 38),
-        pygame.Rect(425, y, 250, 38),
-        pygame.Rect(690, y, 180, 38),
+        pygame.Rect(425, y, 445, 38),
         pygame.Rect(885, y, 150, 38),
     )
 
@@ -78,8 +76,11 @@ class SetupScene:
         self.vengeance = vengeance
         self.brutal = brutal
         self.result: SetupResult | None = None
-        self.error: str | None = None
-        self._focus: tuple[int, str] | None = None
+        choices, self.error = bot_choices(
+            player.bot for player in self.players if player.bot is not None
+        )
+        self._choices: tuple[str | None, ...] = (None, *choices)
+        self._focus: int | None = None
         self._title_font = pygame.font.Font(None, 52)
         self._heading_font = pygame.font.Font(None, 32)
         self._font = pygame.font.Font(None, 26)
@@ -93,14 +94,8 @@ class SetupScene:
     def handle_event(self, event: pygame.event.Event) -> None:
         """Apply input to the selected field, settings, or Start action."""
         if event.type == pygame.TEXTINPUT and self._focus is not None:
-            index, field = self._focus
-            player = self.players[index]
-            if field == 'name':
-                player.name = (player.name + event.text)[:MAX_NAME_LENGTH]
-            else:
-                player.parameter = (player.parameter + event.text)[
-                    :MAX_PARAMETER_LENGTH
-                ]
+            player = self.players[self._focus]
+            player.name = (player.name + event.text)[:MAX_NAME_LENGTH]
             self.error = None
             return
         if event.type == pygame.KEYDOWN:
@@ -109,19 +104,11 @@ class SetupScene:
                 and getattr(event, 'mod', 0) & pygame.KMOD_CTRL
                 and self._focus is not None
             ):
-                index, field = self._focus
-                if field == 'name':
-                    self.players[index].name = ''
-                else:
-                    self.players[index].parameter = ''
+                self.players[self._focus].name = ''
                 self.error = None
             elif event.key == pygame.K_BACKSPACE and self._focus is not None:
-                index, field = self._focus
-                player = self.players[index]
-                if field == 'name':
-                    player.name = player.name[:-1]
-                else:
-                    player.parameter = player.parameter[:-1]
+                player = self.players[self._focus]
+                player.name = player.name[:-1]
                 self.error = None
             elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                 self._start()
@@ -137,26 +124,16 @@ class SetupScene:
         elif BRUTAL_BUTTON.collidepoint(pos) and self.vengeance:
             self.brutal = not self.brutal
         elif ADD_BUTTON.collidepoint(pos) and len(self.players) < MAX_PLAYERS:
-            self.players.append(
-                _PlayerSetting(f'Player {len(self.players) + 1}', 'human')
-            )
+            self.players.append(_PlayerSetting(f'Player {len(self.players) + 1}'))
         elif START_BUTTON.collidepoint(pos):
             self._start()
         else:
             for index, player in enumerate(self.players):
-                name, kind, parameter, remove = _row_rects(index)
+                name, bot, remove = _row_rects(index)
                 if name.collidepoint(pos):
-                    self._focus = (index, 'name')
-                elif kind.collidepoint(pos):
-                    names = ('human', *(kind.key for kind in kinds()))
-                    player.kind = names[(names.index(player.kind) + 1) % len(names)]
-                    player.parameter = ''
-                elif (
-                    parameter.collidepoint(pos)
-                    and player.kind != 'human'
-                    and next(k for k in kinds() if k.key == player.kind).parameters
-                ):
-                    self._focus = (index, 'parameter')
+                    self._focus = index
+                elif bot.collidepoint(pos):
+                    player.bot = next_choice(self._choices, player.bot)
                 elif remove.collidepoint(pos) and len(self.players) > 1:
                     self.players.pop(index)
                 else:
@@ -169,12 +146,11 @@ class SetupScene:
         try:
             for player in self.players:
                 name = _human_seat(player.name).name
-                spec = player.kind
-                if player.parameter and player.kind != 'human':
-                    spec += f':{player.parameter}'
-                bot = None if player.kind == 'human' else _bot_seat(spec).bot
-                seats.append(Seat(name, bot))
-        except argparse.ArgumentTypeError as error:
+                if player.bot is None:
+                    seats.append(Seat(name))
+                else:
+                    seats.append(replace(bot_seat(player.bot), name=name))
+        except (argparse.ArgumentTypeError, ValueError) as error:
             self.error = str(error)
             return
         self.result = SetupResult(
@@ -202,26 +178,12 @@ class SetupScene:
         )
         self._text(screen, self._heading_font, 'Players', (90, 235))
         self._text(screen, self._small_font, 'NAME', (90, 282), MUTED)
-        self._text(
-            screen, self._small_font, 'TYPE (CLICK TO CHANGE)', (425, 282), MUTED
-        )
-        self._text(screen, self._small_font, 'PARAMETERS', (690, 282), MUTED)
+        self._text(screen, self._small_font, 'BOT (CLICK TO CHANGE)', (425, 282), MUTED)
         for index, player in enumerate(self.players):
-            name, kind, parameter, remove = _row_rects(index)
-            self._field(screen, name, player.name, self._focus == (index, 'name'))
-            definition = next((k for k in kinds() if k.key == player.kind), None)
-            self._button(screen, kind, definition.key if definition else 'Human')
-            if definition and definition.parameters:
-                self._field(
-                    screen,
-                    parameter,
-                    player.parameter,
-                    self._focus == (index, 'parameter'),
-                )
-            else:
-                self._text(
-                    screen, self._font, '-', (parameter.x + 12, parameter.y + 10), MUTED
-                )
+            name, bot, remove = _row_rects(index)
+            self._field(screen, name, player.name, self._focus == index)
+            label = 'Human' if player.bot is None else bot_label(player.bot)
+            self._button(screen, bot, label)
             self._button(screen, remove, 'Remove', disabled=len(self.players) == 1)
         self._button(
             screen, ADD_BUTTON, 'Add player', disabled=len(self.players) >= MAX_PLAYERS
@@ -230,7 +192,7 @@ class SetupScene:
         self._text(
             screen,
             self._small_font,
-            'Click a name or value to edit. Esc quits.',
+            'Click a name to edit. Esc quits.',
             (90, 805),
             MUTED,
         )
