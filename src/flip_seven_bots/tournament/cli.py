@@ -21,8 +21,8 @@ from .config import TournamentOptions as TournamentOptions  # noqa: PLC0414
 from .core import DEFAULT_JOBS, MAX_PLAYERS, max_table_size
 from .storage import save_results as save_results  # noqa: PLC0414
 
-DEFAULT_BOTS = ('random', 'threshold-20', 'threshold-30', 'threshold-40', 'expected')
-DEFAULT_GAMES = 500
+DEFAULT_BOTS = ('threshold-20', 'threshold-30', 'expected', 'ev-bonus')
+DEFAULT_GAMES = 1000
 BOT_HELP = 'a bot name or .toml path (list names with flip7 bots)'
 
 

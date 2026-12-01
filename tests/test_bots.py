@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from flip_seven_bots.bots import (
+    EVWithBonus,
     ExpectedValueBot,
     RandomBot,
     ThresholdBot,
@@ -243,3 +244,33 @@ def test_expected_value_bot_compares_hit_average_with_current_score(
 
     assert policies.expected_hit_score(view, decision) == pytest.approx(expected)
     assert ExpectedValueBot().choose(view) == move
+
+
+@pytest.mark.parametrize(
+    ('bonuses', 'expected', 'move'),
+    [
+        ((0, 0, 0, 0, 0, 0), 4, Stay()),
+        ((0, 2, 0, 0, 0, 0), 5, Stay()),
+        ((0, 3, 0, 0, 0, 0), 5.5, Hit()),
+        ((100, 0, 100, 0, 0, 0), 4, Stay()),
+    ],
+    ids=['no-bonus', 'bonus-ties', 'bonus-beats-staying', 'other-counts-ignored'],
+)
+def test_ev_with_bonus_adds_the_bonus_for_the_resulting_card_count_unless_busting(
+    bonuses: tuple[float, ...], expected: float, move: Move
+) -> None:
+    # Holding a 5: drawing the other 5 busts (0, no bonus), while a 3 makes 8
+    # with two number cards.
+    game = Game(1, deck=Deck.stacked([number(5), number(5), number(3)]))
+    view = game.view(0)
+    decision = view.decision
+    assert isinstance(decision, HitOrStay)
+
+    assert policies.expected_hit_score(view, decision, bonuses) == pytest.approx(
+        expected
+    )
+    v1, v2, v3, v4, v5, v6 = bonuses
+    bot = EVWithBonus(
+        value_1=v1, value_2=v2, value_3=v3, value_4=v4, value_5=v5, value_6=v6
+    )
+    assert bot.choose(view) == move

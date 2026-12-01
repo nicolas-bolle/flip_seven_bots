@@ -93,7 +93,7 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     save_bot(ThresholdBot(threshold=27), path)
     scene = SetupScene([bot_seat(f'Mine={path}')])
     bot = _row_rects(0)[1]
-    for _ in range(7):  # human, five presets, then back to the file
+    for _ in range(8):  # human, six presets, then back to the file
         click(scene, bot)
     assert scene.players[0].bot == path
 

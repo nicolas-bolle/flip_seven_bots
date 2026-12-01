@@ -89,6 +89,7 @@ Rules notes:
 | `RandomBot` | `random` | `random` | Picks a random legal move |
 | `ThresholdBot` | `threshold` | `threshold-20`, `threshold-30`, `threshold-40` | Hits until its round score reaches the threshold |
 | `ExpectedValueBot` | `expected` | `expected` | Hits only if one more card is expected to raise its round score |
+| `EVWithBonus` | `ev-bonus` | `ev-bonus` | Like `ExpectedValueBot`, but adds `value_n` to each non-busting hit outcome that leaves it holding `n` number cards |
 
 All of them support every decision in every game mode. The command line and
 setup screens take a bot by name or by the path of a bot file; `flip7 bots`
@@ -340,7 +341,9 @@ stays; compare `view.round_number` with its value from before the move.
 
 `ExpectedValueBot` hits only when the expected round score after one more card,
 averaged over `next_cards()` and scored by the rules, beats its current score
-(`policies.expected_hit_score`). For any decision, `rollouts.best_move` instead
+(`policies.expected_hit_score`). `EVWithBonus` passes its `value_1` to
+`value_6` as that function's `bonuses`, adding `value_n` to each outcome that
+leaves it, not busted, holding `n` number cards, more than before. For any decision, `rollouts.best_move` instead
 pins one imagined deck per sample, plays each move to the end of the round, and
 picks the move with the best average margin over the leading opponent. Every
 move is evaluated on the same decks. The example bot above uses it for Flip
@@ -385,8 +388,8 @@ and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
 
 | Option | Effect |
 | --- | --- |
-| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Random, Threshold 20, Threshold 30, Threshold 40, and Expected value |
-| `--games N` | Number of games (default 500) |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and EV With Bonus |
+| `--games N` | Number of games (default 1000) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
 | `--random-state N` | Random state for seating, decks, and bots |
 | `--jobs N` | Number of game workers for parallelization (default -1: all available CPUs; use 1 for no parallelization) |
@@ -403,8 +406,8 @@ and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
 uv run flip7 tournament
 ```
 
-The window defaults to 500 games with Random, Threshold 20, Threshold 30,
-Threshold 40, and Expected value. The setup screen lets you choose the game
+The window defaults to 1000 games with Threshold 20, Threshold 30, Expected
+value, and EV With Bonus. The setup screen lets you choose the game
 mode, number of games, players per game, random state, workers, and up to ten bots;
 click a bot to cycle through the available names. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead

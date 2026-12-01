@@ -9,7 +9,14 @@ from pathlib import Path
 
 from .files import LoadedBot, load_bot
 
-PRESETS = ('random', 'threshold-20', 'threshold-30', 'threshold-40', 'expected')
+PRESETS = (
+    'random',
+    'threshold-20',
+    'threshold-30',
+    'threshold-40',
+    'expected',
+    'ev-bonus',
+)
 """Bundled bot names, in listing order; each has a file in ``bots/presets``."""
 
 USER_DIR = Path('bots')

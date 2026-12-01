@@ -19,13 +19,16 @@ from flip_seven_bots.tournament.cli import (
 def test_default_lineup_and_settings() -> None:
     options = parse_options([])
     assert list(options.bots) == [
-        'Random',
         'Threshold 20',
         'Threshold 30',
-        'Threshold 40',
         'Expected value',
+        'EV With Bonus',
     ]
-    assert (options.games, options.players_per_game, options.rules) == (500, None, None)
+    assert (options.games, options.players_per_game, options.rules) == (
+        1000,
+        None,
+        None,
+    )
     assert options.jobs == -1
     assert parse_options(['--jobs', '-1']).jobs == -1
     assert parse_options(['--jobs', '2']).jobs == 2
@@ -165,7 +168,7 @@ def test_play_tournament_validates_eagerly_and_plays_lazily() -> None:
 def test_rating_options_reach_the_tournament() -> None:
     options = parse_options(['--games', '9', '--constant-k', '--random-state', '2'])
     assert options.k_half_life is None
-    assert options.describe() == '5 bots, 9 games of 5 players, Flip 7'
+    assert options.describe() == '4 bots, 9 games of 4 players, Flip 7'
     assert parse_options(['--k-half-life', '20']).k_half_life == 20
 
     fast = replace(

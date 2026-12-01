@@ -6,7 +6,7 @@ from typing import get_args, get_origin, get_type_hints
 import numpy as np
 
 from .base import Bot, parameter_names
-from .simple import ExpectedValueBot, RandomBot, ThresholdBot
+from .simple import EVWithBonus, ExpectedValueBot, RandomBot, ThresholdBot
 
 SCALAR_TYPES = (int, float, bool, str)
 
@@ -96,3 +96,4 @@ def is_parameter_type(hint: object) -> bool:
 register('random', RandomBot)
 register('threshold', ThresholdBot)
 register('expected', ExpectedValueBot)
+register('ev-bonus', EVWithBonus)

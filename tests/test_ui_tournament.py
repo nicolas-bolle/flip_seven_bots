@@ -10,6 +10,7 @@ import pygame
 import pytest
 
 from flip_seven_bots.bots import (
+    EVWithBonus,
     ExpectedValueBot,
     LoadedBot,
     RandomBot,
@@ -95,26 +96,25 @@ def test_setup_starts_with_the_gui_defaults() -> None:
     click(scene, START_BUTTON)
     assert scene.result is not None
     assert list(scene.result.bots) == [
-        'Random',
         'Threshold 20',
         'Threshold 30',
-        'Threshold 40',
         'Expected value',
+        'EV With Bonus',
     ]
     bots = {name: prototype(bot) for name, bot in scene.result.bots.items()}
-    assert isinstance(bots['Random'], RandomBot)
-    for threshold in (20, 30, 40):
+    for threshold in (20, 30):
         bot = bots[f'Threshold {threshold}']
         assert isinstance(bot, ThresholdBot) and bot.threshold == threshold
     assert isinstance(bots['Expected value'], ExpectedValueBot)
-    assert scene.result.games == 500 and scene.result.players_per_game is None
+    assert isinstance(bots['EV With Bonus'], EVWithBonus)
+    assert scene.result.games == 1000 and scene.result.players_per_game is None
     assert scene.result.jobs == -1
 
 
 def test_terminal_and_gui_share_defaults_without_overriding_explicit_options() -> None:
     terminal = parse_launch(['--random-state', '7']).options
     defaults = parse_launch([]).options
-    assert terminal.games == defaults.games == 500
+    assert terminal.games == defaults.games == 1000
     assert list(terminal.bots) == list(defaults.bots)
 
     gui = parse_launch(
@@ -174,7 +174,7 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     save_bot(ThresholdBot(threshold=27), path)
     scene = TournamentSetupScene(parse_options(['--bot', path, '--bot', 'random']))
     bot = _row_rects(0)[1]
-    for _ in range(6):  # five presets, then back to the file
+    for _ in range(7):  # six presets, then back to the file
         click(scene, bot)
     assert scene.bots[0].source == path
 
@@ -247,7 +247,7 @@ def test_standings_fit_the_most_bots_in_distinct_colors(
     ('field', 'value', 'error'),
     [
         (GAMES_FIELD, '0', 'play at least one game'),
-        (TABLE_FIELD, '6', 'players per game must be between 2 and 5'),
+        (TABLE_FIELD, '5', 'players per game must be between 2 and 4'),
         (_row_rects(1)[0], ' ', 'every bot needs a name'),
     ],
     ids=['no-games', 'table-too-big', 'blank-name'],

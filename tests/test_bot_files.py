@@ -1,11 +1,14 @@
+import tomllib
 from pathlib import Path
 from pickle import dumps, loads
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from flip_seven_bots.bots import (
+    EVWithBonus,
     ExpectedValueBot,
     LoadedBot,
     RandomBot,
@@ -238,6 +241,7 @@ def test_presets_are_listed_in_order_and_match_the_bundled_files() -> None:
         'threshold-30': 'Threshold 30',
         'threshold-40': 'Threshold 40',
         'expected': 'Expected value',
+        'ev-bonus': 'EV With Bonus',
     }
 
 
@@ -284,6 +288,12 @@ def test_resolve_rejects_unknown_blank_and_duplicate_names(
         resolve('expected')
 
 
+def preset_params(name: str) -> dict[str, Any]:
+    """The ``[params]`` table of a bundled preset, read as plain TOML."""
+    path = Path(kinds.__file__).parent / 'presets' / f'{name}.toml'
+    return tomllib.loads(path.read_text())['params']
+
+
 def test_tournament_from_bot_files_matches_one_from_instances() -> None:
     def play(bots: dict[str, Bot | LoadedBot]) -> pd.DataFrame:
         return run_tournament(
@@ -298,6 +308,8 @@ def test_tournament_from_bot_files_matches_one_from_instances() -> None:
             'threshold-30': ThresholdBot(threshold=30),
             'threshold-40': ThresholdBot(threshold=40),
             'expected': ExpectedValueBot(),
+            # Read the tunable values from the file rather than repeating them.
+            'ev-bonus': EVWithBonus(**preset_params('ev-bonus')),
         }
     )
     pd.testing.assert_frame_equal(from_files, from_instances)

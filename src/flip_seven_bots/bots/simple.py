@@ -85,6 +85,54 @@ class ExpectedValueBot(Bot):
                 assert_never(decision)
 
 
+class EVWithBonus(Bot):
+    """Like ``ExpectedValueBot``, but values holding more number cards.
+
+    ``value_n`` is added to each outcome of a hit that leaves the bot, not
+    busted, holding ``n`` number cards (more than before the hit). The bonus
+    only steers the hit-or-stay choice; it is not part of the score.
+    """
+
+    def __init__(
+        self,
+        *,
+        value_1: float,
+        value_2: float,
+        value_3: float,
+        value_4: float,
+        value_5: float,
+        value_6: float,
+        random_state: int | None = None,
+    ) -> None:
+        self.value_1 = value_1
+        self.value_2 = value_2
+        self.value_3 = value_3
+        self.value_4 = value_4
+        self.value_5 = value_5
+        self.value_6 = value_6
+
+    def choose(self, view: GameView) -> Move:
+        """Compare bonus-adjusted expected scores for hit/stay; use simple rules otherwise."""
+        decision = _own_decision(view)
+        match decision:
+            case HitOrStay():
+                bonuses = (
+                    self.value_1,
+                    self.value_2,
+                    self.value_3,
+                    self.value_4,
+                    self.value_5,
+                    self.value_6,
+                )
+                return maximize_expected_score(view, decision, bonuses)
+            case ChooseTarget():
+                return prefer_opponent(decision)
+            case ChooseCard() | FlipSevenBonus():
+                return first_legal(view)
+            case _:
+                assert_never(decision)
+
+
 def _own_decision(view: GameView) -> Decision:
     decision = view.decision
     if decision is None or decision.player != view.seat:
