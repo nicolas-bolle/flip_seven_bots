@@ -7,7 +7,8 @@ For setup and step-by-step guides, start with the [README](../README.md).
 - [Project layout](#project-layout)
 - [Game modes](#game-modes) and [included bots](#included-bots)
 - [Playing games](#playing-games): windows, options, Python, and bug reports
-- [Writing bots](#writing-bots): decisions, observations, and lookahead
+- [Writing bots](#writing-bots): decisions, moves, views, and lookahead
+- [How the engine works](#how-the-engine-works): state, rules, and undo
 - [Running tournaments](#running-tournaments) and
   [how ratings work](#how-ratings-work)
 
@@ -27,8 +28,8 @@ in the window. Run every command with `uv run`; each accepts `--help`. The
 
 | Package | Contents |
 | --- | --- |
-| `flip_seven_bots.game` | Headless rules engine: `Game`, `Rules`, `VengeanceRules`, cards, decisions, and observations; `game.replay` rebuilds reported games |
-| `flip_seven_bots.bots` | The `Bot` interface, the included bots, reusable `policies` and `rollouts`, and the bot `registry` |
+| `flip_seven_bots.game` | Headless rules engine: `Game`, `GameView`, `Rules`, `VengeanceRules`, the `Bot` interface, cards, moves, and decisions; `game.replay` rebuilds reported games |
+| `flip_seven_bots.bots` | The included bots, reusable `policies` and `rollouts`, and the bot `registry`; re-exports `Bot` |
 | `flip_seven_bots.simulation` | `play_game` and `run` for playing bots against each other |
 | `flip_seven_bots.tournament` | Tournaments, ratings, saved results, and tournament option parsing |
 | `flip_seven_bots.gui` | Pygame windows: `play`, `tournament`, and shared components in `common` |
@@ -85,7 +86,7 @@ Rules notes:
 
 | Bot | Spec (command line and setup screens) | Strategy |
 | --- | --- | --- |
-| `RandomBot` | `random` | Picks a random legal action |
+| `RandomBot` | `random` | Picks a random legal move |
 | `ThresholdBot` | `threshold:SCORE` | Hits until its round score reaches the threshold |
 | `ExpectedValueBot` | `expected` | Hits only if one more card is expected to raise its round score |
 
@@ -152,8 +153,7 @@ the default players are used.
 
 ### From Python
 
-`play_game` plays one game between bots and returns the final observation, from
-seat 0's perspective:
+`play_game` plays one game between bots and returns the finished `Game`:
 
 ```python
 from flip_seven_bots.bots import RandomBot, ThresholdBot
@@ -169,19 +169,43 @@ print(result.winners)
 print([player.total_score for player in result.players])
 ```
 
-For finer control, create a `Game` and advance it with
-`simulation.run(game, bots, stop=...)`, which stops when the game ends or
-`stop(game)` becomes true. Options:
+For finer control, create a `Game` yourself. A game holds one bot per seat,
+or `None` for a human:
+
+```python
+from flip_seven_bots.bots import ThresholdBot
+from flip_seven_bots.game import Game
+
+game = Game(3, seed=123, bots=[None, ThresholdBot(25), ThresholdBot(30)])
+game.play_bots()  # bots decide until a human (seat 0) must, or the game ends
+print(game.decision)  # for example HitOrStay(player=0, can_stay=True)
+game.apply(game.legal_moves[0])  # seat 0's move
+```
+
+- `simulation.run(game, stop=...)` lets a game's bots play until it ends or
+  `stop(game)` becomes true; every seat that decides needs a bot.
+- `game.decision` and `game.legal_moves` describe the pending decision;
+  `game.players`, `game.score(seat)`, `game.round_number`, `game.last_round`,
+  and `game.winners` describe the table.
+- `game.undo()` takes back the latest move and everything that followed from
+  it, including draws; making the same move again draws the same cards.
+- `game.history` lists every public event so far: `RoundStarted`, `CardDrawn`,
+  `MoveChosen`, `DiscardShuffled`, and `RoundEnded`.
+- `game.view(seat)` returns a [view](#views) like the ones bots receive.
+
+Options:
 
 - `Game(..., dealer=N)` chooses the dealer.
-- `Rules(...)` changes the target score, the Flip 7 bonus, the deck, or the
-  scoring.
+- `Rules(target_score=..., flip_seven_bonus=...)` changes the target score or
+  the Flip 7 bonus. To change the deck or the scoring, subclass `Rules` (or
+  `VengeanceRules`) and override `build_deck()` or `score_cards(player)`; bug
+  reports can't replay games with such rules.
 - `Game(..., deck=Deck.stacked(cards))` deals cards in a fixed order, which is
   useful in tests.
 
-A game raises an error if it exceeds 100,000 decisions (for example, with
-custom rules that make the target score unreachable), or if a custom deck runs
-out with no discarded cards to reshuffle.
+A game raises an error if `simulation.run` exceeds 100,000 decisions (for
+example, with custom rules that make the target score unreachable), or if a
+custom deck runs out with no discarded cards to reshuffle.
 
 ### Bug reports
 
@@ -203,88 +227,136 @@ game = replay('bug_reports/2026-11-21_16-30-05.md')
 
 ### The bot interface
 
-A bot provides `choose_action(observation)` and returns one of
-`observation.legal_actions`. `observation.decision` says what is being decided:
+A bot subclasses `Bot` and implements `choose(view)`, returning one of
+`view.legal_moves`. `view.decision` says what is being decided, and
+`view.seat` is the seat deciding:
 
-| Decision | When | Actions |
+| Decision | When | Moves |
 | --- | --- | --- |
-| `HitOrStay` | On a player's turn | `hit()`, `stay()` |
-| `ChooseTarget` | An action card needs a target; has the `card` and eligible `targets` | `choose(target)` |
-| `ChooseCard` | With a Vengeance: Swap, Steal, or Discard picks a card | `choose(owner, card_index)` |
-| `FlipSevenBonus` | Brutal Mode: a player got Flip 7; has eligible `targets` | `take()`, `penalize(target)` |
+| `HitOrStay` | On a player's turn | `Hit()`, and `Stay()` if `can_stay` |
+| `ChooseTarget` | An action card needs a target; has the `card` and eligible `targets` | `Target(seat)` |
+| `ChooseCard` | With a Vengeance: Swap, Steal, or Discard picks a card | `PickCard(owner, index)` |
+| `FlipSevenBonus` | Brutal Mode: a player got Flip 7; has eligible `targets` | `TakeBonus()`, or `Target(seat)` to subtract the bonus from that seat |
 
-Every decision also has an `actions` tuple. The decision is public, so every
-seat can see it, but only the deciding player receives legal actions.
+Every decision has a `moves` tuple, and helper methods that build moves:
+`hit()`, `stay()`, `choose(...)`, `take()`, and `penalize(target)`.
 
-For `ChooseCard`, `card_index` indexes the owner's `cards` in the current
-observation. Swap uses two such decisions; during the second,
-`decision.first` is the card already picked.
+For `PickCard`, `index` indexes the owner's `cards` in hand order. Swap uses
+two such decisions; during the second, `decision.first` is the card already
+picked.
 
-### Observations
+A bot can also override `on_game_start(seat, player_count, rules)` and
+`on_game_end(view)`, which do nothing by default.
 
-Observations contain immutable snapshots of the public cards, scores, and
-discard pile, but not the shuffled deck.
+### Views
 
+`choose` receives a `GameView`: the bot's own copy of the public game. It
+doesn't contain the deck order, and nothing a bot does to it affects the real
+game, so a bot can explore freely.
+
+- `view.players[seat]` has the player's `cards`, `unresolved`, `status`, and
+  `total_score`. Treat these as read-only; change the view only through its
+  methods.
 - Cards still held after a player stays or busts remain visible, because they
   were revealed earlier in the round.
 - Action and modifier cards a player has drawn but not yet resolved are in
   that player's `unresolved`, not `cards`, and do not affect any score.
-- A player's `round_score` is the in-progress score, without any Flip 7 bonus.
-- `last_round` has the most recently completed round's scores, including any
-  Flip 7 bonus.
-- `events` has the current round's public draws, decisions, and discard
-  reshuffles, plus the final round result once the game ends.
+- `view.score(seat)` is a player's in-progress round score, without any Flip 7
+  bonus.
+- `view.last_round` has the most recently completed round's scores, including
+  any Flip 7 bonus.
+- `view.draw_pile` lists the undrawn cards in a fixed sorted order, and
+  `view.discard` the discard pile, oldest first.
 
 ### Building a bot
 
 The intended structure is to match on the decision and hand each case to a
 reusable function from `bots.policies` (simple rules) or `bots.rollouts`
-(simulation). These functions take any randomness as an explicit `rng`.
+(simulation). These functions take any randomness as an explicit `rng`, and
+leave the view as they found it.
 
 ```python
 from random import Random
 
-from flip_seven_bots.bots import ThresholdBot, policies, rollouts
-from flip_seven_bots.game import Card, CardType, ChooseTarget, HitOrStay
+from flip_seven_bots.bots import Bot, ThresholdBot, policies, rollouts
+from flip_seven_bots.game import Card, CardType, ChooseTarget, GameView, HitOrStay, Move
 
 
-class MyBot:
-    def __init__(self, seed=None):
+class MyBot(Bot):
+    def __init__(self, seed: int | None = None):
         self.rng = Random(seed)
 
-    def choose_action(self, observation):
-        decision = policies.acting_decision(observation)
+    def choose(self, view: GameView) -> Move:
+        decision = view.decision
         match decision:
             case HitOrStay():
-                return policies.stay_at_threshold(observation, decision, 25)
+                return policies.stay_at_threshold(view, decision, 25)
             case ChooseTarget(card=Card(kind=CardType.FLIP_THREE)):
-                return rollouts.best_action(
-                    observation, ThresholdBot(25), samples=50, rng=self.rng
+                return rollouts.best_move(
+                    view, ThresholdBot(25), samples=50, rng=self.rng
                 )
             case ChooseTarget():
                 return policies.prefer_opponent(decision)
             case _:
-                return policies.first_legal(observation)
+                return policies.first_legal(view)
 ```
 
 ### Looking ahead
 
-The deck order is the only hidden information.
+The deck order is the only hidden information. A view lets a bot try a move,
+look at the result, and take it back:
 
-- `observation.draw_pile` lists the undrawn cards in a fixed sorted order.
-- `observation.sample_game(rng)` returns an independent `Game` that matches the
-  observation, with the remaining deck reshuffled by `rng`. Pass
-  `next_draws=(card, ...)` to fix the next cards drawn. An observation can only
-  be sampled until the real game advances.
-- Bots can apply candidate actions to a sampled game and play it forward with
-  `simulation.run(game, bots, stop=...)`.
+- `view.apply(move)` makes the pending decision's move. Cards are not drawn
+  automatically: while `view.card_for` names a seat, supply the next card with
+  `view.deal(card)`, sample one with `view.draw(rng)`, or draw until the next
+  decision with `view.advance(rng)`.
+- `view.next_cards()` lists each card the next draw could be, with its number
+  of copies, for exact expected values. When the draw pile is empty, these are
+  the discard pile's cards, which the next draw reshuffles.
+- `with view.trial():` rolls back every change on exit, even after an
+  exception. For explicit control, use `mark = view.mark()` and
+  `view.rollback(mark)`.
+- `view.pin_deck(rng)` fixes an imagined order for the whole draw pile and its
+  reshuffles. After a rollback the same cards come up again, so several moves
+  can be compared on identical futures. While a deck is pinned, `draw()` takes
+  from it and `deal(card)` is not allowed.
+- `view.play(bots, rng, until='round')` plays forward with `bots[seat]`
+  deciding for each seat, until the current round ends (before the next deal)
+  or, with `until='game'`, the game ends. Cards come from the pinned deck or
+  are sampled with `rng`. Anything a simulated bot leaves behind in the view is
+  undone before its move is made.
+
+A move can end the round by itself, for example when the last active player
+stays; compare `view.round_number` with its value from before the move.
 
 `ExpectedValueBot` hits only when the expected round score after one more card,
-averaged over `draw_pile` and scored by the engine, beats its current score
-(`policies.expected_hit_score`). For any decision, `rollouts.best_action`
-instead plays sampled games to the end of the round and picks the action with
-the best average margin over the leading opponent; the example bot above uses
-it for Flip Three targets.
+averaged over `next_cards()` and scored by the rules, beats its current score
+(`policies.expected_hit_score`). For any decision, `rollouts.best_move` instead
+pins one imagined deck per sample, plays each move to the end of the round, and
+picks the move with the best average margin over the leading opponent. Every
+move is evaluated on the same decks. The example bot above uses it for Flip
+Three targets.
+
+## How the engine works
+
+This section is for contributors changing the engine.
+
+- `GameState` holds public facts only: the players, which cards are in the
+  draw pile (but not their order), the discard pile in order, the round,
+  dealer, queued effects, what the game is waiting for, and the results.
+- Every change to the state goes through a small primitive on `GameState`
+  that records how to reverse it in a journal. The journal is both the means
+  of undo and the public history, so the two cannot drift apart. Changing the
+  state any other way breaks undo silently.
+- `Rules` and `VengeanceRules` hold all game logic. `rules.step(state, input)`
+  takes one input, a seat's move or the card just drawn, applies it, and runs
+  automatic effects until the state waits for a decision, a card, or nothing
+  because the game is over. Variants differ by overriding methods.
+- `Deck` holds the real draw order. `Game` deals from it whenever the state
+  waits for a card, and `Game.undo()` rolls back both the state and the deck.
+  A view never holds the real deck; bots supply cards themselves.
+- Bots are held by `Game`, one per seat, never by the state, which stays pure
+  public data.
 
 ## Running tournaments
 

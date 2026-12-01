@@ -1,58 +1,41 @@
 """Small, reusable decision rules for composing bots.
 
-Each function is pure given its arguments: randomness comes only from an
-explicit ``rng``. Functions for a specific kind of decision take that decision,
-already narrowed by the caller, alongside the observation.
+Each function is deterministic given its arguments: randomness comes only from
+an explicit ``rng``. Functions for a specific kind of decision take that
+decision, already narrowed by the caller, alongside the view. Lookahead runs
+inside ``view.trial()``, so the view is left as it was found.
 """
 
-from collections import Counter
 from random import Random
 
 from flip_seven_bots.game import (
-    Action,
     ChooseTarget,
-    Decision,
     FlipSevenBonus,
-    Game,
+    GameView,
     HitOrStay,
-    Observation,
+    Move,
+    TakeBonus,
 )
 
 
-def acting_decision(observation: Observation) -> Decision:
-    """Return the decision ``observation.player`` must make.
-
-    Raises ``ValueError`` when that player has nothing to decide.
-    """
-    decision = observation.decision
-    if decision is None or decision.player != observation.player:
-        raise ValueError('the observation has no legal actions')
-    return decision
+def first_legal(view: GameView) -> Move:
+    """Choose the first legal move."""
+    return _legal_moves(view)[0]
 
 
-def first_legal(observation: Observation) -> Action:
-    """Choose the first legal action."""
-    return acting_decision(observation).actions[0]
+def random_legal(view: GameView, rng: Random) -> Move:
+    """Choose uniformly among the legal moves."""
+    return rng.choice(_legal_moves(view))
 
 
-def random_legal(observation: Observation, rng: Random) -> Action:
-    """Choose uniformly among the legal actions."""
-    return rng.choice(acting_decision(observation).actions)
-
-
-def stay_at_threshold(
-    observation: Observation, decision: HitOrStay, threshold: int
-) -> Action:
+def stay_at_threshold(view: GameView, decision: HitOrStay, threshold: int) -> Move:
     """Stay once the round score reaches ``threshold`` if allowed; otherwise hit."""
-    if (
-        decision.can_stay
-        and observation.players[decision.player].round_score >= threshold
-    ):
+    if decision.can_stay and view.score(decision.player) >= threshold:
         return decision.stay()
     return decision.hit()
 
 
-def prefer_opponent(decision: ChooseTarget) -> Action:
+def prefer_opponent(decision: ChooseTarget) -> Move:
     """Target the first eligible opponent, or the deciding player if no one else is eligible."""
     target = next(
         (t for t in decision.targets if t != decision.player), decision.targets[0]
@@ -60,43 +43,51 @@ def prefer_opponent(decision: ChooseTarget) -> Action:
     return decision.choose(target)
 
 
-def expected_hit_score(observation: Observation, decision: HitOrStay) -> float:
+def expected_hit_score(view: GameView, decision: HitOrStay) -> float:
     """Average round score from hitting once and then staying, over the possible next cards.
 
-    Each distinct card that could be drawn next is weighted by its count in
-    ``draw_pile`` (or in ``discard`` if an empty draw pile would be reshuffled),
-    and its effect is scored by the engine. Busting scores what the engine
-    awards a busted hand, and Flip 7 includes the bonus. An action card that
-    needs a target is scored as the hand before the action resolves.
+    Each distinct card that could be drawn next is weighted by its number of
+    copies (see ``GameView.next_cards``), and its effect is played out by the
+    rules. Busting scores what the rules award a busted hand, and Flip 7
+    includes the bonus. An action card that needs a target is scored as the
+    hand before the action resolves.
     """
-    pool = observation.draw_pile or observation.discard
-    if not pool:
+    cards = view.next_cards()
+    if not cards:
         raise ValueError('no cards are available to draw')
+    round_number = view.round_number
     total = 0
-    for card, count in Counter(pool).items():
-        # Only the forced card is drawn, so the sampled order of the rest is irrelevant.
-        game = observation.sample_game(Random(0), next_draws=(card,))
-        game.apply(decision.hit())
-        total += count * _round_score_after(
-            game, decision.player, observation.round_number
-        )
-    return total / len(pool)
+    copies = 0
+    for card, count in cards:
+        with view.trial():
+            view.apply(decision.hit())
+            view.deal(card)
+            total += count * _round_score_after(view, decision.player, round_number)
+        copies += count
+    return total / copies
 
 
-def maximize_expected_score(observation: Observation, decision: HitOrStay) -> Action:
+def maximize_expected_score(view: GameView, decision: HitOrStay) -> Move:
     """Hit only if ``expected_hit_score`` beats the current round score; otherwise stay."""
     if not decision.can_stay:
         return decision.hit()
-    stay_score = observation.players[decision.player].round_score
-    if expected_hit_score(observation, decision) > stay_score:
+    if expected_hit_score(view, decision) > view.score(decision.player):
         return decision.hit()
     return decision.stay()
 
 
-def _round_score_after(game: Game, player: int, round_number: int) -> int:
-    if isinstance(game.observe(player).decision, FlipSevenBonus):
-        game.apply(FlipSevenBonus(player, ()).take())
-    result = game.last_round
+def _legal_moves(view: GameView) -> tuple[Move, ...]:
+    decision = view.decision
+    if decision is None or decision.player != view.seat:
+        raise ValueError('the view has no legal moves for its seat')
+    return decision.moves
+
+
+def _round_score_after(view: GameView, player: int, round_number: int) -> int:
+    """``player``'s score for round ``round_number``, taking a pending Flip 7 bonus."""
+    if isinstance(view.decision, FlipSevenBonus):
+        view.apply(TakeBonus())
+    result = view.last_round
     if result is not None and result.round_number == round_number:
         return result.scores[player]
-    return game.observe(player).players[player].round_score
+    return view.score(player)

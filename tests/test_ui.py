@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 
 import pygame
@@ -7,9 +6,7 @@ import pytest
 
 from flip_seven_bots.bots import ThresholdBot
 from flip_seven_bots.game import (
-    Action,
-    ActionChosen,
-    ActionType,
+    Bot,
     Card,
     CardDrawn,
     CardType,
@@ -18,12 +15,19 @@ from flip_seven_bots.game import (
     DiscardShuffled,
     Game,
     GameEvent,
-    Observation,
+    GameView,
+    Hit,
+    Move,
+    MoveChosen,
+    PickCard,
     PlayerStatus,
     RoundEnded,
     RoundResult,
     RoundStarted,
     Rules,
+    Stay,
+    TakeBonus,
+    Target,
     VengeanceRules,
 )
 from flip_seven_bots.gui.common.text import card_label, event_text
@@ -53,9 +57,9 @@ def pygame_fonts() -> Iterator[None]:
         pygame.font.quit()
 
 
-class StayBot:
-    def choose_action(self, observation: Observation) -> Action:
-        return Action(ActionType.STAY)
+class StayBot(Bot):
+    def choose(self, view: GameView) -> Move:
+        return Stay()
 
 
 def make_scene(
@@ -154,25 +158,21 @@ def test_vengeance_card_selection_uses_highlighted_cards(kind: CardType) -> None
     scene, table = make_scene(numbers(9, 2, 4) + [Card(kind)], rules=VengeanceRules())
     press(scene, pygame.K_h)
     choices = play_buttons(scene)
-    assert choices and all(
-        isinstance(choice.action, Action)
-        and choice.action.kind is ActionType.CHOOSE_CARD
-        for choice in choices
-    )
+    assert choices and all(isinstance(choice.action, PickCard) for choice in choices)
     scene.render(pygame.Surface((1280, 900)), choices[0].rect.center)
     choice = next(
         choice
         for choice in choices
-        if isinstance(choice.action, Action) and choice.action.target == 1
+        if isinstance(choice.action, PickCard) and choice.action.owner == 1
     )
-    assert isinstance(choice.action, Action) and choice.action.card_index is not None
-    selected = table.observation.players[1].cards[choice.action.card_index]
+    assert isinstance(choice.action, PickCard)
+    selected = table.view.players[1].cards[choice.action.index]
     click(scene, choice)
-    assert Card(kind) in table.observation.discard
+    assert Card(kind) in table.view.discard
     if kind is CardType.STEAL:
-        assert selected in table.observation.players[0].cards
+        assert selected in table.view.players[0].cards
     else:
-        assert selected in table.observation.discard
+        assert selected in table.view.discard
 
 
 @pytest.mark.parametrize(
@@ -190,11 +190,11 @@ def test_vengeance_targeted_cards_offer_player_buttons(card: Card) -> None:
         rules=VengeanceRules(),
     )
     press(scene, pygame.K_h)
-    assert isinstance(table.observation.decision, ChooseTarget)
-    assert table.observation.decision.card == card
+    assert isinstance(table.view.decision, ChooseTarget)
+    assert table.view.decision.card == card
     scene.render(pygame.Surface((1280, 900)))
     press(scene, pygame.K_2)
-    assert table.moves[-1].action == Action(ActionType.CHOOSE_TARGET, 1)
+    assert table.moves[-1].move == Target(1)
 
 
 def test_swap_uses_two_card_clicks_and_blocks_selection_during_dialog() -> None:
@@ -205,19 +205,19 @@ def test_swap_uses_two_card_clicks_and_blocks_selection_during_dialog() -> None:
     first = next(
         b
         for b in play_buttons(scene)
-        if isinstance(b.action, Action) and b.action.target == 0
+        if isinstance(b.action, PickCard) and b.action.owner == 0
     )
     click(scene, first)
     assert scene._swap_first == (0, 0)
     assert all(
-        isinstance(b.action, Action) and b.action.target != 0
+        isinstance(b.action, PickCard) and b.action.owner != 0
         for b in play_buttons(scene)
     )
     scene.render(pygame.Surface((1280, 900)))
     second = next(
         b
         for b in play_buttons(scene)
-        if isinstance(b.action, Action) and b.action.target == 1
+        if isinstance(b.action, PickCard) and b.action.owner == 1
     )
     press(scene, pygame.K_F1)
     click(scene, second)
@@ -225,8 +225,8 @@ def test_swap_uses_two_card_clicks_and_blocks_selection_during_dialog() -> None:
     press(scene, pygame.K_ESCAPE)
     click(scene, second)
     assert scene._swap_first is None
-    assert numbers(2)[0] in table.observation.players[0].cards
-    assert numbers(9)[0] in table.observation.players[1].cards
+    assert numbers(2)[0] in table.view.players[0].cards
+    assert numbers(9)[0] in table.view.players[1].cards
 
 
 @pytest.mark.parametrize('take_bonus', [True, False])
@@ -280,7 +280,7 @@ def test_vengeance_game_completes_through_scene(brutal: bool) -> None:
     assert table.game.is_finished
 
 
-def test_buttons_offer_the_legal_actions_with_seat_names() -> None:
+def test_buttons_offer_the_legal_moves_with_seat_names() -> None:
     scene, _ = make_scene(numbers(3, 1, 2) + [FREEZE])
     assert [b.label for b in play_buttons(scene)] == ['Hit  [H]', 'Stay  [S]']
 
@@ -295,12 +295,12 @@ def test_buttons_offer_the_legal_actions_with_seat_names() -> None:
 def test_clicking_buttons_hits_and_chooses_a_target() -> None:
     scene, table = make_scene(numbers(3, 1, 2) + [FREEZE])
     click(scene, button(scene, 'Hit'))
-    assert isinstance(table.observation.decision, ChooseTarget)
-    assert table.observation.decision.card == FREEZE
+    assert isinstance(table.view.decision, ChooseTarget)
+    assert table.view.decision.card == FREEZE
 
     click(scene, button(scene, 'Bot 2'))
-    assert table.observation.players[2].status is PlayerStatus.STAYED
-    assert FREEZE in table.observation.players[2].cards
+    assert table.view.players[2].status is PlayerStatus.STAYED
+    assert FREEZE in table.view.players[2].cards
     assert play_buttons(scene) == []
 
 
@@ -308,7 +308,7 @@ def test_shortcut_keys_hit_and_choose_a_target() -> None:
     scene, table = make_scene(numbers(3, 1, 2) + [FREEZE])
     press(scene, pygame.K_h)
     press(scene, pygame.K_3)
-    assert table.observation.players[2].status is PlayerStatus.STAYED
+    assert table.view.players[2].status is PlayerStatus.STAYED
 
 
 def test_input_away_from_buttons_is_ignored() -> None:
@@ -316,7 +316,7 @@ def test_input_away_from_buttons_is_ignored() -> None:
     scene.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5)))
     press(scene, pygame.K_x)
     assert table.human_to_act == 0
-    assert table.observation.events[-1] == CardDrawn(1, 2, Card(CardType.NUMBER, 2))
+    assert table.game.history[-1] == CardDrawn(1, 2, Card(CardType.NUMBER, 2))
 
 
 def test_continue_dismisses_round_summary() -> None:
@@ -384,8 +384,8 @@ def test_target_boards_fit_on_screen_for_any_player_count(player_count: int) -> 
         numbers(*range(1, player_count + 1)) + [FREEZE], player_count
     )
     press(scene, pygame.K_h)
-    assert isinstance(table.observation.decision, ChooseTarget)
-    assert table.observation.decision.card == FREEZE
+    assert isinstance(table.view.decision, ChooseTarget)
+    assert table.view.decision.card == FREEZE
 
     scene.render(pygame.Surface((1280, 900)), mouse_pos=(0, 0))
     screen = pygame.Rect(0, 0, 1280, 900)
@@ -393,7 +393,7 @@ def test_target_boards_fit_on_screen_for_any_player_count(player_count: int) -> 
     assert all(screen.contains(b.rect) for b in scene.buttons())
     if player_count == 10:
         press(scene, pygame.K_0)
-        assert table.moves[-1].action == Action(ActionType.CHOOSE_TARGET, 9)
+        assert table.moves[-1].move == Target(9)
 
 
 def test_boards_fill_columns_top_to_bottom_without_overlapping() -> None:
@@ -419,7 +419,7 @@ def test_large_hand_renders_in_smallest_board() -> None:
         while table.human_to_act is None:
             scene.update(scene._now)
 
-    assert len(table.observation.players[0].cards) == len(hand)
+    assert len(table.view.players[0].cards) == len(hand)
     scene.render(pygame.Surface((1280, 900)))
 
 
@@ -427,16 +427,17 @@ def test_large_hand_renders_in_smallest_board() -> None:
 def test_non_number_cards_come_before_numbers(
     player_count: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    scene, table = make_scene(numbers(*range(1, player_count + 1)), player_count)
-    player = table.observation.players[0]
-    player = replace(
-        player,
-        cards=(
-            Card(CardType.NUMBER, 1),
-            Card(CardType.ADD, 4),
-            Card(CardType.NUMBER, 2),
-        ),
+    scene, table = make_scene(
+        numbers(*range(1, player_count + 1)) + [Card(CardType.ADD, 4)] + numbers(2),
+        player_count,
     )
+    for _ in range(2):
+        press(scene, pygame.K_h)
+        while table.human_to_act is None:
+            scene.update(scene._now)
+    view = table.view
+    player = view.players[0]
+    assert player.cards == [*numbers(1), Card(CardType.ADD, 4), *numbers(2)]
     cards: list[tuple[Card, pygame.Rect]] = []
     monkeypatch.setattr(
         scene,
@@ -444,7 +445,7 @@ def test_non_number_cards_come_before_numbers(
         lambda _screen, card, rect, **_kwargs: cards.append((card, rect)),
     )
     panel = _player_rects(player_count)[0]
-    scene._draw_player(pygame.Surface((1280, 900)), player, panel, table.observation)
+    scene._draw_player(pygame.Surface((1280, 900)), player, panel, view)
 
     modifier = next(rect for card, rect in cards if card.kind is CardType.ADD)
     number_rects = [rect for card, rect in cards if card.kind is CardType.NUMBER]
@@ -455,19 +456,30 @@ def test_non_number_cards_come_before_numbers(
 def test_hand_cards_are_sorted_within_each_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    scene, table = make_scene(numbers(3, 1, 2))
-    hand = (
-        Card(CardType.NUMBER, 12),
-        Card(CardType.FLIP_THREE),
-        Card(CardType.ADD, 10),
-        Card(CardType.NUMBER, 2),
-        Card(CardType.SECOND_CHANCE),
-        Card(CardType.ADD, 2),
-        Card(CardType.NUMBER, 0),
-        Card(CardType.FREEZE),
-        Card(CardType.MULTIPLY, 2),
+    flip_three = Card(CardType.FLIP_THREE)
+    second_chance = Card(CardType.SECOND_CHANCE)
+    # Ann flips three into her own hand, then Ben freezes her while staying active.
+    scene, table = make_scene(
+        [*numbers(12, 1), flip_three, Card(CardType.ADD, 10), *numbers(2)]
+        + [second_chance, *numbers(3), Card(CardType.ADD, 2), *numbers(4, 0, 5)]
+        + [Card(CardType.MULTIPLY, 2), FREEZE],
+        seats=[Seat('Ann'), Seat('Ben')],
     )
-    player = replace(table.observation.players[0], cards=hand)
+    for key in (pygame.K_h, pygame.K_1, *[pygame.K_h] * 7, pygame.K_1):
+        press(scene, key)
+    view = table.view
+    player = view.players[0]
+    assert player.cards == [
+        *numbers(12),
+        flip_three,
+        Card(CardType.ADD, 10),
+        *numbers(2),
+        second_chance,
+        Card(CardType.ADD, 2),
+        *numbers(0),
+        Card(CardType.MULTIPLY, 2),
+        FREEZE,
+    ]
     drawn: list[tuple[Card, pygame.Rect]] = []
     monkeypatch.setattr(
         scene,
@@ -478,7 +490,7 @@ def test_hand_cards_are_sorted_within_each_group(
         pygame.Surface((1280, 900)),
         player,
         pygame.Rect(30, 112, 895, 180),
-        table.observation,
+        view,
     )
 
     ordered = [
@@ -511,7 +523,7 @@ def test_live_score_uses_round_scoring_and_total_score(
         lambda _screen, _font, text, _position, _color=None: texts.append(text),
     )
     scene.render(pygame.Surface((1280, 900)))
-    assert table.observation.players[0].round_score == 14
+    assert table.view.score(0) == 14
     assert 'Total: 0    Live round: 14' in texts
 
     press(scene, pygame.K_s)
@@ -531,7 +543,7 @@ def test_busted_hand_live_score_is_zero(monkeypatch: pytest.MonkeyPatch) -> None
         lambda _screen, _font, text, _position, _color=None: texts.append(text),
     )
     scene.render(pygame.Surface((1280, 900)))
-    assert table.observation.players[0].status is PlayerStatus.BUSTED
+    assert table.view.players[0].status is PlayerStatus.BUSTED
     assert 'Total: 0    Live round: 0' in texts
 
 
@@ -572,7 +584,7 @@ def test_unresolved_card_shows_in_its_drawers_panel_without_changing_live_score(
         scene, '_draw_card', lambda _screen, card, _rect, **_kwargs: drawn.append(card)
     )
     scene.render(pygame.Surface((1280, 900)))
-    assert isinstance(table.observation.decision, ChooseTarget)
+    assert isinstance(table.view.decision, ChooseTarget)
     assert modifier in drawn
     assert 'Total: 0    Live round: 5' in texts
 
@@ -601,7 +613,7 @@ def test_animation_lands_at_new_cards_sorted_position(
     scene.update(scene._now)
     scene.update(scene._now + CARD_ANIMATION_MS - 1)
     frame = pygame.Surface((1280, 900), pygame.SRCALPHA)
-    scene._draw_animation(frame, table.observation)
+    scene._draw_animation(frame, table.view)
     arriving = frame.get_bounding_rect()
     scene.update(scene._now + 1)
 
@@ -613,9 +625,9 @@ def test_animation_lands_at_new_cards_sorted_position(
     )
     scene._draw_player(
         pygame.Surface((1280, 900)),
-        table.observation.players[0],
+        table.view.players[0],
         _player_rects(1)[0],
-        table.observation,
+        table.view,
     )
     one = next(rect for card, rect in drawn if card.value == 1)
     nine = next(rect for card, rect in drawn if card.value == 9)
@@ -644,7 +656,7 @@ def test_deal_flips_and_moves_cards_before_revealing_their_hands(
 
     def frame() -> pygame.Rect:
         screen = pygame.Surface((1280, 900), pygame.SRCALPHA)
-        scene._draw_animation(screen, table.observation)
+        scene._draw_animation(screen, table.view)
         return screen.get_bounding_rect()
 
     start = frame()
@@ -682,11 +694,11 @@ def test_flip_three_animates_each_draw_in_order() -> None:
     scene.update(scene._now)
     scene.update(scene._now + CARD_ANIMATION_MS)
     assert [draw.event.card for draw in scene._draws] == numbers(4, 5)
-    assert table.observation.players[1].cards == (
+    assert table.view.players[1].cards == [
         *numbers(2),
         flip_three,
         *numbers(3, 4, 5),
-    )
+    ]
     finish_animations(scene)
     assert play_buttons(scene)
 
@@ -715,12 +727,12 @@ def test_animations_do_not_hide_an_existing_duplicate(
     monkeypatch.setattr(
         scene, '_draw_card', lambda _screen, card, _rect, **_kwargs: drawn.append(card)
     )
-    player = table.observation.players[0]
+    player = table.view.players[0]
     scene._draw_player(
         pygame.Surface((1280, 900)),
         player,
         pygame.Rect(30, 112, 895, 279),
-        table.observation,
+        table.view,
     )
     assert drawn == [Card(CardType.NUMBER, 3)]
 
@@ -781,7 +793,7 @@ def test_history_shows_earlier_rounds_and_pauses_play_until_closed(
     scene.update(scene._now)
     scene.update(scene._now)
     press(scene, pygame.K_RETURN)
-    assert table.observation.round_number == 2
+    assert table.view.round_number == 2
     press(scene, pygame.K_s)
 
     press(scene, pygame.K_l)
@@ -891,11 +903,11 @@ def test_card_labels_show_values_signs_and_action_names(card: Card, label: str) 
         (RoundStarted(2), 'Round 2 started'),
         (DiscardShuffled(2), 'Discard pile reshuffled'),
         (CardDrawn(2, 0, Card(CardType.NUMBER, 4)), 'You drew 4'),
-        (ActionChosen(2, 1, Action(ActionType.STAY)), 'Random bot chose stay'),
-        (
-            ActionChosen(2, 0, Action(ActionType.CHOOSE_TARGET, 2)),
-            'You chose Threshold bot',
-        ),
+        (MoveChosen(2, 1, Stay()), 'Random bot chose stay'),
+        (MoveChosen(2, 2, Hit()), 'Threshold bot chose hit'),
+        (MoveChosen(2, 0, Target(2)), 'You chose Threshold bot'),
+        (MoveChosen(2, 0, PickCard(1, 0)), 'You chose a card from Random bot'),
+        (MoveChosen(2, 1, TakeBonus()), 'Random bot took the bonus'),
         (
             RoundEnded(2, RoundResult(2, (0, 40, 0), (0, 40, 0), 1)),
             'Random bot got Flip 7!',

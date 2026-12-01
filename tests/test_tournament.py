@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import pytest
 
 from flip_seven_bots.bots import RandomBot, ThresholdBot
-from flip_seven_bots.game import Action, Observation
+from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.tournament import (
     PairwiseResults,
     TournamentResult,
@@ -23,8 +23,8 @@ def threshold_bots(*thresholds: int) -> dict[str, ThresholdBot]:
     return {f't{threshold}': ThresholdBot(threshold) for threshold in thresholds}
 
 
-class BrokenBot:
-    def choose_action(self, observation: Observation) -> Action:
+class BrokenBot(Bot):
+    def choose(self, view: GameView) -> Move:
         raise RuntimeError('worker bot failed')
 
 

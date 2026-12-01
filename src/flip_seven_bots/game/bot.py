@@ -1,0 +1,29 @@
+"""The interface implemented by a bot."""
+
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
+
+from .model import Move
+
+if TYPE_CHECKING:
+    from .rules import Rules
+    from .view import GameView
+
+
+class Bot(ABC):
+    """A strategy that chooses a legal move for the seat it is asked about.
+
+    ``view.decision`` describes what is being decided and ``view.seat`` is the
+    deciding seat. A typical bot matches on the decision's type and delegates
+    each case to a function from ``bots.policies`` or ``bots.rollouts``.
+    """
+
+    @abstractmethod
+    def choose(self, view: GameView) -> Move:
+        """Return one of ``view.legal_moves``."""
+
+    def on_game_start(self, seat: int, player_count: int, rules: Rules) -> None:
+        """Called before a game in which this bot plays ``seat``; does nothing by default."""
+
+    def on_game_end(self, view: GameView) -> None:
+        """Called with the finished game; does nothing by default."""

@@ -2,10 +2,6 @@
 
 import argparse
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .game import Action, Observation, Rules
 
 
 def _tournament(argv: list[str]) -> None:
@@ -74,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
         from .bots.registry import config_for
         from .bots.specs import parse_named_bot
-        from .game import VengeanceRules
+        from .game import Bot, GameView, Move, Rules, VengeanceRules
         from .simulation import play_game
 
         try:
@@ -90,26 +86,22 @@ def main(argv: Sequence[str] | None = None) -> None:
         bots = [config_for(bot)(rng.getrandbits(64)) for _, bot in named]
         bot = bots[args.seat]
 
-        class TracedBot:
-            def choose_action(self, observation: Observation) -> Action:
-                action = bot.choose_action(observation)
+        class TracedBot(Bot):
+            def choose(self, view: GameView) -> Move:
+                move = bot.choose(view)
                 print(
-                    f'Round {observation.round_number}, seat {observation.player}: '
-                    f'{observation.decision!r} -> {action!r}'
+                    f'Round {view.round_number}, seat {view.seat}: '
+                    f'{view.decision!r} -> {move!r}'
                 )
                 if args.step:
                     input('Press Enter for the next decision...')
-                return action
+                return move
 
-            def on_game_start(self, seat: int, count: int, rules: Rules) -> None:
-                hook = getattr(bot, 'on_game_start', None)
-                if hook is not None:
-                    hook(seat, count, rules)
+            def on_game_start(self, seat: int, player_count: int, rules: Rules) -> None:
+                bot.on_game_start(seat, player_count, rules)
 
-            def on_game_end(self, observation: Observation) -> None:
-                hook = getattr(bot, 'on_game_end', None)
-                if hook is not None:
-                    hook(observation)
+            def on_game_end(self, view: GameView) -> None:
+                bot.on_game_end(view)
 
         bots[args.seat] = TracedBot()
         rules = (
@@ -128,11 +120,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .game.replay import replay as replay_game
 
         game = replay_game(args.report, moves=args.moves)
-        observation = game.observe(game.current_player or 0)
         print(
-            f'Round {observation.round_number}; scores: '
-            + ', '.join(str(player.total_score) for player in observation.players)
+            f'Round {game.round_number}; scores: '
+            + ', '.join(str(player.total_score) for player in game.players)
         )
-        print(
-            f'Current player: {observation.current_player}; winners: {observation.winners}'
-        )
+        print(f'Current player: {game.current_player}; winners: {game.winners}')

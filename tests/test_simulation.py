@@ -2,64 +2,81 @@ import pytest
 
 from flip_seven_bots.bots import ThresholdBot
 from flip_seven_bots.game import (
-    Action,
-    ActionType,
+    Bot,
     Card,
     CardType,
     Game,
-    Observation,
+    GameView,
+    Move,
     Rules,
+    Target,
 )
 from flip_seven_bots.simulation import play_game, run
+
+
+class ZeroDeckRules(Rules):
+    def build_deck(self) -> list[Card]:
+        return [Card(CardType.NUMBER, 0)] * 20
 
 
 def test_seeded_game_completes_reproducibly() -> None:
     first = play_game([ThresholdBot(0), ThresholdBot(0)], seed=42)
     second = play_game([ThresholdBot(0), ThresholdBot(0)], seed=42)
 
-    assert first == second
+    assert first.history == second.history
     assert first.winners
     assert max(player.total_score for player in first.players) >= 200
     assert first.current_player is None
 
 
-def test_optional_game_hooks_receive_seat_and_final_observation() -> None:
+def test_game_hooks_receive_seat_and_a_view_of_the_finished_game() -> None:
     class ObservingBot(ThresholdBot):
         def __init__(self) -> None:
             super().__init__(0)
-            self.started = None
-            self.finished = None
+            self.started: tuple[int, int, int] | None = None
+            self.finished: GameView | None = None
 
-        def on_game_start(self, seat: int, count: int, rules: Rules) -> None:
-            self.started = (seat, count, rules.target_score)
+        def on_game_start(self, seat: int, player_count: int, rules: Rules) -> None:
+            self.started = (seat, player_count, rules.target_score)
 
-        def on_game_end(self, observation: Observation) -> None:
-            self.finished = observation
+        def on_game_end(self, view: GameView) -> None:
+            self.finished = view
 
     bot = ObservingBot()
     play_game([ThresholdBot(0), bot], seed=2, rules=Rules(target_score=20))
     assert bot.started == (1, 2, 20)
     assert bot.finished is not None
-    assert bot.finished.player == 1 and bot.finished.winners
+    assert bot.finished.seat == 1 and bot.finished.winners
 
 
-def test_simulation_rejects_illegal_bot_action() -> None:
-    class IllegalBot:
-        def choose_action(self, observation: Observation) -> Action:
-            return Action(ActionType.CHOOSE_TARGET, target=99)
+def test_simulation_rejects_illegal_bot_move() -> None:
+    class IllegalBot(Bot):
+        def choose(self, view: GameView) -> Move:
+            return Target(99)
 
-    with pytest.raises(ValueError, match='illegal action'):
+    with pytest.raises(ValueError, match='illegal move'):
         play_game([IllegalBot()], seed=42)
 
 
 def test_simulation_stops_endless_game() -> None:
-    rules = Rules(build_deck=lambda: [Card(CardType.NUMBER, 0)] * 20)
     with pytest.raises(RuntimeError, match='exceeded 100000 decisions'):
-        play_game([ThresholdBot(10), ThresholdBot(10)], seed=1, rules=rules)
+        play_game([ThresholdBot(10), ThresholdBot(10)], seed=1, rules=ZeroDeckRules())
 
 
 def test_run_stops_when_condition_is_met() -> None:
-    game = Game(2, seed=42)
-    run(game, [ThresholdBot(10), ThresholdBot(10)], stop=lambda g: g.round_number > 1)
+    game = Game(2, seed=42, bots=[ThresholdBot(10), ThresholdBot(10)])
+    run(game, stop=lambda g: g.round_number > 1)
     assert game.round_number == 2
     assert not game.is_finished
+
+
+def test_run_rejects_a_seat_without_a_bot() -> None:
+    game = Game(2, seed=42, bots=[None, None])
+    with pytest.raises(ValueError, match='has no bot'):
+        run(game)
+
+
+def test_playing_bots_stops_when_a_human_must_decide() -> None:
+    game = Game(3, seed=6, bots=[ThresholdBot(10), None, ThresholdBot(10)])
+    game.play_bots()
+    assert game.current_player == 1

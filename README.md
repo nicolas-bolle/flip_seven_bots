@@ -49,9 +49,10 @@ print(result.winners, [player.total_score for player in result.players])
 ## Development
 
 ```shell
-uv run pytest               # tests
-uv run ruff check           # lint
-uv run ruff format --check  # formatting
+uv run pytest                     # tests
+uv run ruff check                 # lint
+uv run ruff format --check        # formatting
+uv run --with pyright pyright     # type checking
 ```
 
 CI runs lint and the tests, and requires at least 80% branch coverage.

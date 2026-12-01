@@ -3,15 +3,19 @@
 from collections.abc import Sequence
 
 from flip_seven_bots.game import (
-    ActionChosen,
-    ActionType,
     Card,
     CardDrawn,
     CardType,
     DiscardShuffled,
     GameEvent,
+    Hit,
+    MoveChosen,
+    PickCard,
     RoundEnded,
     RoundStarted,
+    Stay,
+    TakeBonus,
+    Target,
 )
 
 
@@ -65,12 +69,15 @@ def event_text(event: GameEvent, names: Sequence[str]) -> str:
             return f'Round {result.round_number} ended'
         case CardDrawn(player=player, card=card):
             return f'{names[player]} drew {card_label(card)}'
-        case ActionChosen(player=player, action=action):
-            if action.kind is ActionType.CHOOSE_CARD:
-                assert action.target is not None and action.card_index is not None
-                return f'{names[player]} chose a card from {names[action.target]}'
-            if action.kind is ActionType.TAKE_BONUS:
-                return f'{names[player]} took the bonus'
-            if action.target is not None:
-                return f'{names[player]} chose {names[action.target]}'
-            return f'{names[player]} chose {action.kind.name.lower()}'
+        case MoveChosen(player=player, move=move):
+            match move:
+                case PickCard(owner=owner):
+                    return f'{names[player]} chose a card from {names[owner]}'
+                case TakeBonus():
+                    return f'{names[player]} took the bonus'
+                case Target(seat=seat):
+                    return f'{names[player]} chose {names[seat]}'
+                case Hit():
+                    return f'{names[player]} chose hit'
+                case Stay():
+                    return f'{names[player]} chose stay'

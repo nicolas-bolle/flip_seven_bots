@@ -1,25 +1,24 @@
 import pytest
 
 from flip_seven_bots.game import (
-    Action,
-    ActionType,
+    Bot,
     Card,
     CardType,
     Deck,
     Game,
-    Observation,
+    GameView,
+    Hit,
+    Move,
     PlayerStatus,
     Rules,
+    Stay,
 )
 from flip_seven_bots.gui.play.table import Seat, Table
 
-HIT = Action(ActionType.HIT)
-STAY = Action(ActionType.STAY)
 
-
-class StayBot:
-    def choose_action(self, observation: Observation) -> Action:
-        return STAY
+class StayBot(Bot):
+    def choose(self, view: GameView) -> Move:
+        return Stay()
 
 
 def make_table(rules: Rules | None = None, bot_delay_ms: int = 0) -> Table:
@@ -35,14 +34,14 @@ def make_table(rules: Rules | None = None, bot_delay_ms: int = 0) -> Table:
 
 
 def finish_first_round(table: Table) -> None:
-    table.choose(STAY)
+    table.choose(Stay())
     table.update(0)
     table.update(0)
 
 
 def test_bot_moves_once_its_delay_has_passed() -> None:
     table = make_table(bot_delay_ms=700)
-    table.choose(STAY)
+    table.choose(Stay())
 
     table.update(1_000)
     table.update(1_699)
@@ -57,7 +56,7 @@ def test_default_bot_delay_is_at_least_one_second_for_each_decision() -> None:
         [Seat('You'), Seat('A', StayBot()), Seat('B', StayBot())],
         new_game=lambda count, _seed: Game(count, dealer=2, deck=Deck.stacked(draws)),
     )
-    table.choose(STAY)
+    table.choose(Stay())
     table.update(1_000)
     table.update(1_999)
     assert table.game.current_player == 1
@@ -70,10 +69,10 @@ def test_default_bot_delay_is_at_least_one_second_for_each_decision() -> None:
 
 def test_human_cannot_act_on_a_bot_turn() -> None:
     table = make_table()
-    table.choose(STAY)
+    table.choose(Stay())
     assert table.human_to_act is None
     with pytest.raises(ValueError, match="not a human player's turn"):
-        table.choose(HIT)
+        table.choose(Hit())
 
 
 def test_round_summary_pauses_bots_until_dismissed() -> None:
@@ -86,10 +85,10 @@ def test_round_summary_pauses_bots_until_dismissed() -> None:
     assert table.game.current_player == 1
 
     table.update(0)
-    assert table.observation.players[1].status is PlayerStatus.ACTIVE
+    assert table.view.players[1].status is PlayerStatus.ACTIVE
     table.dismiss_summary()
     table.update(0)
-    assert table.observation.players[1].status is PlayerStatus.STAYED
+    assert table.view.players[1].status is PlayerStatus.STAYED
 
 
 def test_restart_replaces_a_finished_game() -> None:
@@ -101,7 +100,7 @@ def test_restart_replaces_a_finished_game() -> None:
     table.restart()
     assert table.game is not finished
     assert table.round_summary is None
-    assert table.observation.round_number == 1
+    assert table.view.round_number == 1
 
 
 def test_each_human_acts_on_their_own_turn() -> None:
@@ -112,11 +111,11 @@ def test_each_human_acts_on_their_own_turn() -> None:
         bot_delay_ms=0,
     )
     assert table.human_to_act == 0
-    table.choose(STAY)
+    table.choose(Stay())
     assert table.human_to_act is None
     table.update(0)
     assert table.human_to_act == 2
-    assert table.observation.legal_actions == (HIT, STAY)
+    assert table.view.legal_moves == (Hit(), Stay())
 
 
 def test_bots_play_a_table_without_humans() -> None:
@@ -151,11 +150,11 @@ def test_seed_makes_games_repeatable() -> None:
 
 def test_moves_are_recorded_and_reset_on_restart() -> None:
     table = make_table()
-    table.choose(STAY)
+    table.choose(Stay())
     table.update(0)
-    assert [(move.player, move.action) for move in table.moves] == [
-        (0, STAY),
-        (1, STAY),
+    assert [(move.player, move.move) for move in table.moves] == [
+        (0, Stay()),
+        (1, Stay()),
     ]
 
     table.restart()
@@ -167,7 +166,7 @@ def test_pause_stops_humans_and_bots_until_resumed() -> None:
     table.pause()
     assert table.human_to_act is None
     table.resume()
-    table.choose(STAY)
+    table.choose(Stay())
 
     table.pause()
     table.update(10_000)
