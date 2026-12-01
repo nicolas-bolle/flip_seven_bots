@@ -1,7 +1,6 @@
 """Persist tournament results and reproducibility information."""
 
 import json
-from dataclasses import is_dataclass
 from pathlib import Path
 
 from flip_seven_bots.bots.base import Bot, BotFactory
@@ -15,7 +14,7 @@ from .core import TournamentResult
 def _describe(bot: Bot | BotFactory) -> dict[str, str]:
     if isinstance(bot, LoadedBot):
         return {'source': bot.source, 'sha256': bot.sha256}
-    if isinstance(bot, Bot) and is_dataclass(bot):
+    if isinstance(bot, Bot):
         return {'bot': repr(bot)}
     return {'factory': repr(bot)}
 

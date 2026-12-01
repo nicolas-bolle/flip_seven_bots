@@ -1,4 +1,3 @@
-from dataclasses import InitVar, dataclass
 from random import Random
 
 import numpy as np
@@ -128,10 +127,9 @@ def test_bots_reject_views_whose_seat_is_not_deciding(
         bot.choose(GameView(view.state, view.rules, 0))
 
 
-@dataclass(eq=False)
 class WeightsBot(Bot):
-    weights: np.ndarray
-    seed: InitVar[int | None] = None
+    def __init__(self, weights: np.ndarray) -> None:
+        self.weights = weights
 
     def choose(self, view: GameView) -> Move:
         return view.legal_moves[0]
@@ -149,20 +147,32 @@ def test_fresh_bot_shares_parameters_and_reseeds_game_state() -> None:
     assert reseeded._random.random() == Random(1).random()
 
 
-def test_fresh_rejects_bots_that_are_not_seedable_dataclasses() -> None:
-    class Plain(ThresholdBot):
+def test_fresh_rebuilds_bots_with_and_without_parameters_or_seeds() -> None:
+    class Fixed(ThresholdBot):
         def __init__(self) -> None:
             super().__init__(30)
 
-    class Undeclared(Bot):
-        def choose(self, view: GameView) -> Move:
-            return view.legal_moves[0]
+    copy = fresh(Fixed(), 1)
+    assert isinstance(copy, Fixed) and copy.threshold == 30
+    assert repr(fresh(ThresholdBot(12), 1)) == 'ThresholdBot(threshold=12)'
 
-    for bot in (Plain(), Undeclared()):
-        with pytest.raises(TypeError, match='bot factory'):
-            fresh(bot, 1)
+
+def test_fresh_rejects_bots_whose_parameters_cannot_be_read_back() -> None:
+    class Unstored(ThresholdBot):
+        def __init__(self, limit: int) -> None:
+            super().__init__(limit)
+
+    class Variadic(ThresholdBot):
+        def __init__(self, *args: int) -> None:
+            super().__init__(*args)
+
+    with pytest.raises(TypeError, match=r"store its parameter 'limit' as self\.limit"):
+        fresh(Unstored(3), 1)
+    with pytest.raises(TypeError, match=r'must name each parameter, not take \*args'):
+        fresh(Variadic(3), 1)
     with pytest.raises(TypeError, match='bot factory'):
-        play_tournament({'a': Undeclared(), 'b': ThresholdBot(30)}, games=1)
+        play_tournament({'a': Unstored(3), 'b': ThresholdBot(30)}, games=1)
+    assert repr(Unstored(3)).startswith('<')
 
 
 def test_threshold_must_not_be_negative() -> None:

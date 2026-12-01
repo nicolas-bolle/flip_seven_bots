@@ -24,7 +24,7 @@ import tomli_w
 from flip_seven_bots.provenance import git_commit
 
 from . import kinds
-from .base import Bot, fresh
+from .base import Bot, fresh, parameter_values
 
 _KEYS = {'kind', 'name', 'commit', 'arrays', 'params'}
 
@@ -178,11 +178,14 @@ def save_bot(bot: Bot, path: str | Path, *, name: str | None = None) -> None:
     data['commit'] = git_commit()
     params: dict[str, object] = {}
     arrays: dict[str, np.ndarray] = {}
+    values = parameter_values(bot)
     for field, hint in kinds.parameters(type(bot)).items():
-        value = getattr(bot, field)
+        value = values[field]
         if kinds.is_array_type(hint):
             arrays[field] = np.asarray(value)
         elif kinds.tuple_item_type(hint) is not None:
+            if not isinstance(value, tuple):
+                raise ValueError(f'parameter {field!r} must be a tuple')
             params[field] = [_to_toml(item) for item in value]
         else:
             params[field] = _to_toml(value)

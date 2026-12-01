@@ -1,4 +1,3 @@
-from dataclasses import InitVar, dataclass
 from pathlib import Path
 from pickle import dumps, loads
 
@@ -22,16 +21,19 @@ from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.tournament import run_tournament
 
 
-@dataclass(eq=False)
 class NetBot(Bot):
-    scale: float
-    layers: tuple[int, ...]
-    weights: np.ndarray
-    seed: InitVar[int | None] = None
-
-    def __post_init__(self, seed: int | None) -> None:
-        if self.weights.shape != self.layers:
-            raise ValueError(f'weights must have shape {self.layers}')
+    def __init__(
+        self,
+        scale: float,
+        layers: tuple[int, ...],
+        weights: np.ndarray,
+        seed: int | None = None,
+    ) -> None:
+        if weights.shape != layers:
+            raise ValueError(f'weights must have shape {layers}')
+        self.scale = scale
+        self.layers = layers
+        self.weights = weights
 
     def choose(self, view: GameView) -> Move:
         return view.legal_moves[0]
@@ -177,26 +179,32 @@ def test_array_parameters_require_an_arrays_file(
 def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(kinds, '_KINDS', dict(kinds._KINDS))
 
-    @dataclass(eq=False)
     class Listed(ThresholdBot):
-        extra: list[int] | None = None
+        def __init__(self, threshold: int, extra: list[int]) -> None:
+            super().__init__(threshold)
+            self.extra = extra
 
-    class Plain(Bot):
-        def choose(self, view: GameView) -> Move:
-            return view.legal_moves[0]
+    class Unannotated(ThresholdBot):
+        def __init__(self, threshold) -> None:
+            super().__init__(threshold)
+
+    class Variadic(ThresholdBot):
+        def __init__(self, **kwargs: int) -> None:
+            super().__init__(**kwargs)
 
     with pytest.raises(ValueError, match='already registered'):
         kinds.register('threshold', ThresholdBot)
     with pytest.raises(ValueError, match='invalid bot kind'):
         kinds.register('Bad Kind', ThresholdBot)
-    with pytest.raises(ValueError, match='seed init field'):
-        kinds.register('plain', Plain)
     with pytest.raises(ValueError, match='unsupported type'):
         kinds.register('listed', Listed)
+    with pytest.raises(ValueError, match='unsupported type None'):
+        kinds.register('unannotated', Unannotated)
+    with pytest.raises(ValueError, match='must name each parameter'):
+        kinds.register('variadic', Variadic)
 
 
 def test_saving_an_unregistered_bot_fails(tmp_path: Path) -> None:
-    @dataclass(eq=False)
     class Unregistered(ThresholdBot):
         pass
 

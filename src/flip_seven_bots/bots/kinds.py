@@ -1,13 +1,11 @@
 """Bot kinds that bot files can name, and the parameters each declares."""
 
 import re
-from dataclasses import fields, is_dataclass
-from inspect import signature
 from typing import get_args, get_origin, get_type_hints
 
 import numpy as np
 
-from .base import Bot
+from .base import Bot, parameter_names
 from .simple import ExpectedValueBot, RandomBot, ThresholdBot
 
 SCALAR_TYPES = (int, float, bool, str)
@@ -19,8 +17,8 @@ _KEY = re.compile(r'[a-z0-9][a-z0-9_-]*')
 def register(key: str, bot_type: type[Bot]) -> None:
     """Let bot files name ``bot_type`` as ``kind = "key"``.
 
-    ``bot_type`` must be a dataclass ``Bot`` with a ``seed`` init field, and
-    every other init field must have a supported parameter type.
+    Every ``__init__`` argument of ``bot_type`` other than ``seed`` is a
+    parameter and needs an annotation of a supported type.
     """
     if not _KEY.fullmatch(key):
         raise ValueError(
@@ -30,10 +28,6 @@ def register(key: str, bot_type: type[Bot]) -> None:
         raise ValueError(f'bot kind {key!r} is already registered')
     if not (isinstance(bot_type, type) and issubclass(bot_type, Bot)):
         raise TypeError(f'{bot_type!r} is not a Bot class')
-    if not is_dataclass(bot_type) or 'seed' not in signature(bot_type).parameters:
-        raise ValueError(
-            f'{bot_type.__name__} must be a dataclass with a seed init field'
-        )
     parameters(bot_type)
     _KINDS[key] = bot_type
 
@@ -57,22 +51,21 @@ def parameters(bot_type: type[Bot]) -> dict[str, object]:
     """Return each parameter field's name and type, in positional order.
 
     The type is a scalar type, ``tuple`` of a scalar type, or ``np.ndarray``.
-    Raises ``ValueError`` for any other type.
+    Raises ``ValueError`` for a missing annotation or any other type.
     """
-    if not is_dataclass(bot_type):
-        raise ValueError(f'{bot_type.__name__} is not a dataclass')
-    hints = get_type_hints(bot_type)
+    try:
+        names = parameter_names(bot_type)
+    except TypeError as error:
+        raise ValueError(str(error)) from None
+    hints = get_type_hints(bot_type.__init__)
     result: dict[str, object] = {}
-    for field in fields(bot_type):
-        if not field.init:
-            continue
-        hint = hints[field.name]
+    for name in names:
+        hint = hints.get(name)
         if not is_parameter_type(hint):
             raise ValueError(
-                f'unsupported type {hint!r} for parameter '
-                f'{bot_type.__name__}.{field.name}'
+                f'unsupported type {hint!r} for parameter {bot_type.__name__}.{name}'
             )
-        result[field.name] = hint
+        result[name] = hint
     return result
 
 

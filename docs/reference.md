@@ -446,8 +446,8 @@ for its interval; click a bot in the legend to hide or show all three.
 progress bar shows the current leader; pass `progress=False` to hide it.
 
 The tournament creates a fresh bot for every game, seeded from the tournament
-seed. Pass dataclass bots with a `seed` init field as instances, which serve
-only as prototypes for `fresh`; bot files as a `LoadedBot` from `resolve` or
+seed. Pass bots that store each `__init__` argument as a same-named attribute
+as instances, which serve only as prototypes for `fresh`; bot files as a `LoadedBot` from `resolve` or
 `load_bot`; and other bots as factories taking a seed (see
 [Write and test a bot](writing-bots.md#experiment-from-python)).
 

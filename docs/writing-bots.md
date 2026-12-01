@@ -11,20 +11,15 @@ the lookahead tools in full.
 Add a module such as `src/flip_seven_bots/bots/careful.py`:
 
 ```python
-from dataclasses import InitVar, dataclass
-
 from flip_seven_bots.bots import Bot, kinds, policies
 from flip_seven_bots.game import GameView, HitOrStay, Move
 
 
-@dataclass(eq=False)
 class CarefulBot(Bot):
-    threshold: int
-    seed: InitVar[int | None] = None
-
-    def __post_init__(self, seed: int | None) -> None:
-        if self.threshold < 0:
+    def __init__(self, threshold: int) -> None:
+        if threshold < 0:
             raise ValueError('threshold must not be negative')
+        self.threshold = threshold
 
     def choose(self, view: GameView) -> Move:
         decision = view.decision
@@ -45,20 +40,17 @@ structure is to match on it and hand each case to a function from
 
 The rules for a bot that can be saved, loaded, or passed to a tournament:
 
-- Decorate the class with `@dataclass(eq=False)`, which keeps comparison by
-  identity and avoids comparing arrays.
-- Each init field is a parameter, in positional order. Declare
-  `seed: InitVar[int | None] = None` last, even if the bot ignores it. The seed
-  is not a parameter and is not saved.
-- Validate in `__post_init__(self, seed)` and raise `ValueError`; a bot holding
-  arrays checks their shapes there. Keep it cheap, since it runs once per bot
-  per game.
-- Per-game state, such as a `Random(seed)`, is a `field(init=False,
-  repr=False)` set in `__post_init__`.
+- Each `__init__` argument is a parameter. Annotate it, and store it as an
+  attribute of the same name (`self.threshold = threshold`), so the bot can be
+  copied for each game, saved, and shown as `CarefulBot(threshold=25)`.
+  `*args` and `**kwargs` are not allowed.
+- A bot that uses randomness also takes `seed: int | None = None` and builds
+  its own `Random(seed)`. The seed is not a parameter and is not saved; bots
+  without a `seed` argument are treated as deterministic.
+- Validate in `__init__` and raise `ValueError`; a bot holding arrays checks
+  their shapes there. Keep it cheap, since it runs once per bot per game.
 - Treat parameter values as read-only: the copies made for each game share
   them.
-- Subclass `Bot` directly. A dataclass subclass that adds fields to another
-  bot puts them after the inherited `seed`.
 
 Parameters may be `int`, `float`, `bool`, `str`, a `tuple[T, ...]` of one of
 those, or `np.ndarray`. Registration rejects any other type.
@@ -127,12 +119,12 @@ with `Game(..., deck=Deck.stacked(cards))`.
 
 `run_tournament` accepts three kinds of bot:
 
-- An instance of a dataclass bot as above, used only as a prototype. `fresh`
-  builds a seeded copy with the same parameters for every game.
+- An instance of a bot following the rules above, used only as a prototype.
+  `fresh` builds a seeded copy with the same parameters for every game.
 - A `LoadedBot` from `resolve(name)` or `load_bot(path)`, which does the same
   for a bot file.
 - A factory that takes one positional seed and returns a new bot. Use this for
-  other bots; their instances are rejected.
+  bots whose parameters can't be read back; their instances are rejected.
 
 ```python
 from flip_seven_bots.bots import ThresholdBot, resolve
