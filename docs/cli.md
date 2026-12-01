@@ -65,7 +65,7 @@ uv run flip7 trace --bot threshold:25 --bot random --seat 0 --seed 7 --step
 uv run flip7 replay bug_reports/report.md --moves 10
 ```
 
-- `trace` prints the decisions and actions of the bot at `--seat`. With
+- `trace` prints the decisions and moves of the bot at `--seat`. With
   `--step`, it waits for Enter after each decision.
 - `replay` rebuilds the reported game, optionally only its first `--moves`, and
   prints the round, scores, and current player.

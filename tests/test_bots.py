@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pickle import dumps, loads
 from random import Random
 
@@ -13,21 +12,21 @@ from flip_seven_bots.bots import (
 )
 from flip_seven_bots.bots.registry import kinds, parse_config
 from flip_seven_bots.game import (
-    Action,
-    ActionType,
     Card,
     CardType,
     ChooseTarget,
     Deck,
     Game,
+    GameView,
+    Hit,
     HitOrStay,
-    Observation,
+    Move,
     Rules,
+    Stay,
+    Target,
     VengeanceRules,
 )
 
-HIT = Action(ActionType.HIT)
-STAY = Action(ActionType.STAY)
 FLIP_THREE = Card(CardType.FLIP_THREE)
 FREEZE = Card(CardType.FREEZE)
 
@@ -53,20 +52,19 @@ def test_registered_bots_play_legal_reproducible_games(kind: str, mode: str) -> 
         else VengeanceRules(target_score=25, brutal=mode == 'brutal')
     )
 
-    def play() -> list[Action]:
+    def play() -> list[Move]:
         game = Game(2, seed=13, rules=rules)
         bots = [config(1), config(2)]
-        actions = []
+        moves: list[Move] = []
         while not game.is_finished:
-            assert len(actions) < 1000
+            assert len(moves) < 1000
             player = game.current_player
             assert player is not None
-            observation = game.observe(player)
-            action = bots[player].choose_action(observation)
-            assert action in observation.legal_actions
-            actions.append(action)
-            game.apply(action)
-        return actions
+            move = bots[player].choose(game.view(player))
+            assert move in game.legal_moves
+            moves.append(move)
+            game.apply(move)
+        return moves
 
     assert play() == play()
 
@@ -75,65 +73,65 @@ def number(value: int) -> Card:
     return Card(CardType.NUMBER, value)
 
 
-def opening_observation() -> Observation:
+def holding_twelve() -> GameView:
+    game = Game(1, deck=Deck.stacked([number(12), number(1)]))
+    assert game.decision == HitOrStay(0, True)
+    return game.view(0)
+
+
+def flip_three_for_seat_one(*rest: Card) -> GameView:
+    """Seat 1 holds a 7 and seat 0 a 4; seat 1 then hits a Flip Three."""
+    game = Game(2, deck=Deck.stacked([number(7), number(4), FLIP_THREE, *rest]))
+    game.apply(Hit())
+    assert game.decision == ChooseTarget(1, FLIP_THREE, (0, 1))
+    return game.view(1)
+
+
+def test_random_bot_selects_legal_moves_reproducibly() -> None:
     game = Game(3, seed=10)
     assert game.current_player is not None
-    return game.observe(game.current_player)
-
-
-def with_round_score(observation: Observation, score: int) -> Observation:
-    players = tuple(
-        replace(view, round_score=score) if view.player == observation.player else view
-        for view in observation.players
-    )
-    return replace(observation, players=players)
-
-
-def test_random_bot_selects_legal_actions_reproducibly() -> None:
-    observation = opening_observation()
+    view = game.view(game.current_player)
     first = RandomBot(seed=42)
     second = RandomBot(seed=42)
 
-    first_choices = [first.choose_action(observation) for _ in range(10)]
-    assert all(action in observation.legal_actions for action in first_choices)
-    assert first_choices == [second.choose_action(observation) for _ in range(10)]
+    first_choices = [first.choose(view) for _ in range(10)]
+    assert all(move in view.legal_moves for move in first_choices)
+    assert first_choices == [second.choose(view) for _ in range(10)]
 
 
 def test_threshold_bot_hits_below_threshold_and_stays_at_threshold() -> None:
-    observation = opening_observation()
-    observation = replace(observation, decision=HitOrStay(observation.player, True))
-    bot = ThresholdBot(30)
-
-    assert bot.choose_action(with_round_score(observation, 29)) == HIT
-    assert bot.choose_action(with_round_score(observation, 30)) == STAY
+    view = holding_twelve()
+    assert ThresholdBot(13).choose(view) == Hit()
+    assert ThresholdBot(12).choose(view) == Stay()
 
 
 def test_threshold_bot_hits_when_it_cannot_stay() -> None:
-    observation = opening_observation()
-    observation = replace(observation, decision=HitOrStay(observation.player, False))
-    assert ThresholdBot(30).choose_action(with_round_score(observation, 30)) == HIT
+    game = Game(
+        1, deck=Deck.stacked([Card(CardType.ZERO), number(1)]), rules=VengeanceRules()
+    )
+    assert game.decision == HitOrStay(0, False)
+    assert ThresholdBot(0).choose(game.view(0)) == Hit()
 
 
-def test_threshold_bot_prefers_an_opponent_but_can_target_itself() -> None:
-    observation = opening_observation()
-    me, opponent = observation.player, (observation.player + 1) % 3
-    bot = ThresholdBot(30)
+def test_threshold_bot_prefers_an_opponent() -> None:
+    assert ThresholdBot(30).choose(flip_three_for_seat_one()) == Target(0)
 
-    both = replace(observation, decision=ChooseTarget(me, FREEZE, (me, opponent)))
-    assert bot.choose_action(both) == Action(ActionType.CHOOSE_TARGET, opponent)
-    only_me = replace(observation, decision=ChooseTarget(me, FREEZE, (me,)))
-    assert bot.choose_action(only_me) == Action(ActionType.CHOOSE_TARGET, me)
+
+def test_preferring_an_opponent_targets_self_when_no_one_else_is_eligible() -> None:
+    assert policies.prefer_opponent(ChooseTarget(1, FREEZE, (1,))) == Target(1)
 
 
 @pytest.mark.parametrize(
-    'bot', [RandomBot(), ThresholdBot(30)], ids=['random', 'threshold']
+    'bot',
+    [RandomBot(), ThresholdBot(30), ExpectedValueBot()],
+    ids=['random', 'threshold', 'expected'],
 )
-def test_bots_reject_observations_without_legal_actions(
-    bot: RandomBot | ThresholdBot,
+def test_bots_reject_views_whose_seat_is_not_deciding(
+    bot: RandomBot | ThresholdBot | ExpectedValueBot,
 ) -> None:
-    observation = replace(opening_observation(), decision=None)
-    with pytest.raises(ValueError, match='no legal actions'):
-        bot.choose_action(observation)
+    view = flip_three_for_seat_one()
+    with pytest.raises(ValueError, match='no legal moves'):
+        bot.choose(GameView(view.state, view.rules, 0))
 
 
 def test_threshold_must_not_be_negative() -> None:
@@ -144,68 +142,54 @@ def test_threshold_must_not_be_negative() -> None:
 def test_rollouts_target_self_with_flip_three_when_the_remaining_cards_are_safe() -> (
     None
 ):
-    # Player 1 holds a 7 and the unseen cards are 8, 9, and 10 in some order, so
-    # flipping three for itself is worth more than giving the cards to player 0.
-    game = Game(
-        2,
-        deck=Deck.stacked(
-            [number(7), number(4), FLIP_THREE, number(8), number(9), number(10)]
-        ),
-    )
-    game.apply(HIT)
-    observation = game.observe(1)
-    assert observation.decision == ChooseTarget(1, FLIP_THREE, (0, 1))
-
-    assert ThresholdBot(30).choose_action(observation) == Action(
-        ActionType.CHOOSE_TARGET, 0
-    )
-    best = rollouts.best_action(observation, ThresholdBot(0), samples=5, rng=Random(0))
-    assert best == Action(ActionType.CHOOSE_TARGET, 1)
+    # Seat 1 holds a 7 and the unseen cards are 8, 9, and 10 in some order, so
+    # flipping three for itself is worth more than giving the cards to seat 0.
+    view = flip_three_for_seat_one(number(8), number(9), number(10))
+    best = rollouts.best_move(view, ThresholdBot(0), samples=5, rng=Random(0))
+    assert best == Target(1)
 
 
 def test_rollouts_target_an_opponent_who_would_bust() -> None:
-    game = Game(
-        2, deck=Deck.stacked([number(7), number(4), FLIP_THREE] + [number(4)] * 6)
-    )
-    game.apply(HIT)
-    observation = game.observe(1)
-
-    best = rollouts.best_action(observation, ThresholdBot(0), samples=5, rng=Random(0))
-    assert best == Action(ActionType.CHOOSE_TARGET, 0)
+    view = flip_three_for_seat_one(*[number(4)] * 6)
+    best = rollouts.best_move(view, ThresholdBot(0), samples=5, rng=Random(0))
+    assert best == Target(0)
 
 
 def test_rollouts_evaluate_hit_or_stay_decisions() -> None:
     # Every unseen card duplicates the 7 already held, so hitting always busts.
     game = Game(1, deck=Deck.stacked([number(7)] * 5))
-    observation = game.observe(0)
-    assert observation.decision == HitOrStay(0, True)
+    assert game.decision == HitOrStay(0, True)
+    view = game.view(0)
+    assert rollouts.best_move(view, ThresholdBot(0), samples=3, rng=Random(0)) == Stay()
 
-    assert (
-        rollouts.best_action(observation, ThresholdBot(0), samples=3, rng=Random(0))
-        == STAY
+
+def test_rollouts_leave_the_view_unchanged() -> None:
+    view = flip_three_for_seat_one(number(8), number(9), number(10))
+    before = (view.state.mark(), [list(p.cards) for p in view.players], view.discard)
+    rollouts.best_move(view, ThresholdBot(0), samples=3, rng=Random(0))
+    assert (view.state.mark(), [list(p.cards) for p in view.players], view.discard) == (
+        before
     )
 
 
 def test_rollouts_need_at_least_one_sample() -> None:
     with pytest.raises(ValueError, match='samples'):
-        rollouts.best_action(
-            opening_observation(), ThresholdBot(0), samples=0, rng=Random(0)
-        )
+        rollouts.best_move(holding_twelve(), ThresholdBot(0), samples=0, rng=Random(0))
 
 
 @pytest.mark.parametrize(
-    ('unseen', 'expected', 'action'),
-    [((5, 3), 4, STAY), ((5, 3, 3), 16 / 3, HIT)],
+    ('unseen', 'expected', 'move'),
+    [((5, 3), 4, Stay()), ((5, 3, 3), 16 / 3, Hit())],
     ids=['bust-risk-too-high', 'worth-the-risk'],
 )
 def test_expected_value_bot_compares_hit_average_with_current_score(
-    unseen: tuple[int, ...], expected: float, action: Action
+    unseen: tuple[int, ...], expected: float, move: Move
 ) -> None:
     # Holding a 5: drawing the other 5 busts (0), while a 3 makes 8.
     game = Game(1, deck=Deck.stacked([number(5)] + [number(v) for v in unseen]))
-    observation = game.observe(0)
-    decision = observation.decision
+    view = game.view(0)
+    decision = view.decision
     assert isinstance(decision, HitOrStay)
 
-    assert policies.expected_hit_score(observation, decision) == pytest.approx(expected)
-    assert ExpectedValueBot().choose_action(observation) == action
+    assert policies.expected_hit_score(view, decision) == pytest.approx(expected)
+    assert ExpectedValueBot().choose(view) == move

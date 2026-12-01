@@ -1,9 +1,9 @@
 # Write and test a bot
 
-A bot is any object with a `choose_action(observation)` method that returns
-one of `observation.legal_actions`. The observation contains everything public
-at the table, but not the order of the deck. The
-[reference](reference.md#writing-bots) describes decisions, observations, and
+A bot subclasses `Bot` and implements `choose(view)`, returning one of
+`view.legal_moves`. The view is the bot's own copy of everything public at the
+table, but not the order of the deck. The
+[reference](reference.md#writing-bots) describes decisions, moves, views, and
 the lookahead tools in full.
 
 ## 1. Write the bot
@@ -11,21 +11,21 @@ the lookahead tools in full.
 Add a module such as `src/flip_seven_bots/bots/careful.py`:
 
 ```python
-from flip_seven_bots.bots import policies
+from flip_seven_bots.bots import Bot, policies
 from flip_seven_bots.bots.registry import BotKind, Parameter, register
-from flip_seven_bots.game import HitOrStay
+from flip_seven_bots.game import GameView, HitOrStay, Move
 
 
-class CarefulBot:
-    def __init__(self, *, seed, threshold):
+class CarefulBot(Bot):
+    def __init__(self, *, seed: int | None, threshold: int):
         # A bot that uses randomness should create its own Random(seed).
         self.threshold = threshold
 
-    def choose_action(self, observation):
-        decision = policies.acting_decision(observation)
+    def choose(self, view: GameView) -> Move:
+        decision = view.decision
         if isinstance(decision, HitOrStay):
-            return policies.stay_at_threshold(observation, decision, self.threshold)
-        return policies.first_legal(observation)
+            return policies.stay_at_threshold(view, decision, self.threshold)
+        return policies.first_legal(view)
 
 
 register(
@@ -39,8 +39,9 @@ register(
 )
 ```
 
-`observation.decision` says what is being decided: hit or stay, a target for an
-action card, a card to swap, steal, or discard, or a Brutal Mode bonus. A good
+`view.decision` says what is being decided: hit or stay, a target for an
+action card, a card to swap, steal, or discard, or a Brutal Mode bonus. The
+view's `seat` is the seat deciding. A good
 structure is to match on it and hand each case to a function from
 `bots.policies` (simple rules) or `bots.rollouts` (simulation); see
 [Building a bot](reference.md#building-a-bot).
@@ -87,7 +88,7 @@ uv run pytest tests/test_bots.py
 ```
 
 The conformance test there plays every registered bot in all three game modes,
-and checks that its actions are legal and that seeded games repeat exactly.
+and checks that its moves are legal and that seeded games repeat exactly.
 Add focused tests for your strategy's own decisions; build exact situations
 with `Game(..., deck=Deck.stacked(cards))`.
 
@@ -126,9 +127,9 @@ be importable from a module, and scripts need the `if __name__ == "__main__"`
 guard shown above.
 
 A bot lasts for one game: it keeps any state between rounds, but not between
-games. It can also define `on_game_start(seat, player_count, rules)` and
-`on_game_end(observation)`; the end hook runs only for a game that finishes
-normally.
+games. It can also override `on_game_start(seat, player_count, rules)` and
+`on_game_end(view)`, which do nothing by default; the end hook runs only for a
+game that finishes normally.
 
 The `rollouts` helpers use the bot you supply for every seat and every sample.
 Prefer a stateless rollout bot, or allow for its shared state and randomness

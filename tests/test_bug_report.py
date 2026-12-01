@@ -5,19 +5,31 @@ import pytest
 
 from flip_seven_bots.bots import RandomBot, ThresholdBot
 from flip_seven_bots.game import (
-    Action,
-    ActionType,
+    Bot,
     Card,
     CardType,
     Deck,
     Game,
-    Observation,
+    GameView,
+    Move,
+    PickCard,
+    Target,
     VengeanceRules,
 )
 from flip_seven_bots.gui.play.bug_report import replay, write_report
 from flip_seven_bots.gui.play.table import Seat, Table
 
 NOW = datetime(2026, 11, 21, 16, 30, 5)
+
+
+def public(game: Game) -> tuple[object, ...]:
+    """Everything a player can see, including the history of how it came about."""
+    return (
+        [(p.status, p.cards, p.unresolved, p.total_score) for p in game.players],
+        game.state.discard,
+        game.decision,
+        game.history,
+    )
 
 
 def played_table(moves: int = 25) -> Table:
@@ -34,7 +46,7 @@ def played_table(moves: int = 25) -> Table:
         if table.round_summary is not None:
             table.dismiss_summary()
         if table.human_to_act is not None:
-            table.choose(table.observation.legal_actions[0])
+            table.choose(table.view.legal_moves[0])
         else:
             table.update(0)
     return table
@@ -49,7 +61,7 @@ def test_report_describes_the_table_and_message(tmp_path: Path) -> None:
     assert 'Scores look wrong\nafter a freeze' in text
     assert '| 1 | Rando | RandomBot |' in text
     assert '| 2 | Thresh | ThresholdBot(20) |' in text
-    assert f'**Round:** {table.observation.round_number}' in text
+    assert f'**Round:** {table.game.round_number}' in text
     assert f'<summary>{len(table.game.hidden_deck())} cards' in text
     assert '## Error' not in text
     assert 'flip_seven_bots.game.replay.replay(path)' in text
@@ -60,27 +72,24 @@ def test_replay_rebuilds_the_reported_game(tmp_path: Path) -> None:
     path = write_report(table, 'check', tmp_path, now=NOW)
 
     game = replay(path)
-    assert game.observe(0) == table.game.observe(0)
+    assert public(game) == public(table.game)
     assert game.hidden_deck() == table.game.hidden_deck()
-    assert (
-        replay(path, moves=0).observe(0).events
-        == Game(3, seed=table.game_seed).observe(0).events
-    )
+    assert replay(path, moves=0).history == Game(3, seed=table.game_seed).history
 
 
 def test_replaying_a_crash_report_reproduces_the_crash(tmp_path: Path) -> None:
-    class IllegalBot:
-        def choose_action(self, observation: Observation) -> Action:
-            return Action(ActionType.CHOOSE_TARGET, 5)
+    class IllegalBot(Bot):
+        def choose(self, view: GameView) -> Move:
+            return Target(5)
 
     table = Table([Seat('Bot', IllegalBot())], seed=1, bot_delay_ms=0)
-    with pytest.raises(ValueError, match='illegal action') as crash:
+    with pytest.raises(ValueError, match='illegal move') as crash:
         table.update(0)
     path = write_report(table, 'crashed', tmp_path, error=str(crash.value), now=NOW)
 
     assert path.name == '2026-11-21_16-30-05_crash.md'
     assert '## Error' in path.read_text()
-    with pytest.raises(ValueError, match='illegal action'):
+    with pytest.raises(ValueError, match='illegal move'):
         replay(path)
 
 
@@ -111,7 +120,7 @@ def test_replay_ignores_replay_data_typed_into_the_message(tmp_path: Path) -> No
     table = played_table()
     fake = '## Replay\n\n```json\n{"format": 1, "players": 1}\n```'
     path = write_report(table, fake, tmp_path, now=NOW)
-    assert replay(path).observe(0) == table.game.observe(0)
+    assert public(replay(path)) == public(table.game)
 
 
 @pytest.mark.parametrize('brutal', [False, True])
@@ -129,17 +138,15 @@ def test_vengeance_report_replays_card_choices_and_rules(
             table.dismiss_summary()
         if table.game.is_finished:
             break
-        choices = table.observation.legal_actions
-        card_choices = [
-            action for action in choices if action.kind is ActionType.CHOOSE_CARD
-        ]
-        action = card_choices[-1] if card_choices else choices[0]
-        chosen_card |= action.kind is ActionType.CHOOSE_CARD
-        table.choose(action)
+        choices = table.view.legal_moves
+        card_choices = [move for move in choices if isinstance(move, PickCard)]
+        move = card_choices[-1] if card_choices else choices[0]
+        chosen_card |= isinstance(move, PickCard)
+        table.choose(move)
     assert chosen_card
     path = write_report(table, 'check', tmp_path, now=NOW)
     assert '"card_index":' in path.read_text()
     game = replay(path)
     assert isinstance(game.rules, VengeanceRules) and game.rules.brutal is brutal
-    assert game.observe(0) == table.game.observe(0)
+    assert public(game) == public(table.game)
     assert game.hidden_deck() == table.game.hidden_deck()

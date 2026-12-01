@@ -3,30 +3,28 @@
 import json
 from collections.abc import Mapping
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 
 from flip_seven_bots.bots import Bot, ThresholdBot
 from flip_seven_bots.game import (
-    Action,
-    ActionType,
     ChooseCard,
     ChooseTarget,
     FlipSevenBonus,
+    Hit,
+    Move,
+    PickCard,
+    Rules,
+    Stay,
+    TakeBonus,
+    Target,
     VengeanceRules,
 )
-from flip_seven_bots.game.replay import REPORT_FORMAT
+from flip_seven_bots.game.replay import REPORT_FORMAT, move_json
 from flip_seven_bots.game.replay import replay as replay  # noqa: PLC0414
-from flip_seven_bots.game.rules import (
-    build_deck,
-    build_vengeance_deck,
-    score_cards,
-    score_vengeance_cards,
-)
 from flip_seven_bots.provenance import git_commit
 
 from ..common.text import card_label, event_text
-from .table import Move, Table
+from .table import RecordedMove, Table
 
 
 def describe_bot(bot: Bot | None) -> str:
@@ -47,64 +45,45 @@ def _cell(text: str) -> str:
     return text.replace('|', '\\|').replace('\n', ' ')
 
 
-def _action_text(action: Action, names: tuple[str, ...]) -> str:
-    if action.kind is ActionType.CHOOSE_CARD:
-        assert action.target is not None and action.card_index is not None
-        return f"choose {names[action.target]}'s card at index {action.card_index}"
-    if action.target is not None:
-        return f'choose {names[action.target]}'
-    return action.kind.name.lower()
+def _move_text(move: Move, names: tuple[str, ...]) -> str:
+    match move:
+        case PickCard(owner=owner, index=index):
+            return f"choose {names[owner]}'s card at index {index}"
+        case Target(seat=seat):
+            return f'choose {names[seat]}'
+        case Hit():
+            return 'hit'
+        case Stay():
+            return 'stay'
+        case TakeBonus():
+            return 'take_bonus'
 
 
-def _move_json(move: Move) -> dict[str, object]:
-    data: dict[str, object] = {
-        'player': move.player,
-        'action': move.action.kind.name.lower(),
-    }
-    if move.action.target is not None:
-        data['target'] = move.action.target
-    if move.action.card_index is not None:
-        data['card_index'] = move.action.card_index
-    return data
-
-
-def _replay_json(data: Mapping[str, object], moves: list[Move]) -> str:
+def _replay_json(data: Mapping[str, object], moves: list[RecordedMove]) -> str:
     """Pretty-print replay data with one move per line, so long games stay readable."""
     fields = [
         f'  {json.dumps(key)}: {json.dumps(value)}' for key, value in data.items()
     ]
-    move_lines = ',\n'.join(f'    {json.dumps(_move_json(move))}' for move in moves)
+    move_lines = ',\n'.join(
+        f'    {json.dumps(move_json(move.player, move.move))}' for move in moves
+    )
     fields.append(f'  "moves": [\n{move_lines}\n  ]' if moves else '  "moves": []')
     return '{\n' + ',\n'.join(fields) + '\n}'
 
 
 def _replayable(table: Table) -> bool:
-    rules = table.game.rules
-    if not table.replayable:
-        return False
-    if isinstance(rules, VengeanceRules):
-        scoring = rules.score_cards
-        if rules.brutal:
-            valid_score = (
-                isinstance(scoring, partial)
-                and scoring.func is score_vengeance_cards
-                and not scoring.args
-                and scoring.keywords == {'brutal': True}
-            )
-        else:
-            valid_score = scoring is score_vengeance_cards
-        return rules.build_deck is build_vengeance_deck and valid_score
-    return rules.build_deck is build_deck and rules.score_cards is score_cards
+    # Subclasses may change the deck or scoring, which replay data cannot describe.
+    return table.replayable and type(table.game.rules) in (Rules, VengeanceRules)
 
 
 def _status(table: Table) -> str:
     game = table.game
-    observation = table.observation
+    view = table.view
     if game.is_finished:
         return 'Game over; winners: ' + ', '.join(table.names[i] for i in game.winners)
-    player = observation.current_player
+    player = view.current_player
     assert player is not None  # unfinished games await a decision
-    match observation.decision:
+    match view.decision:
         case ChooseCard(card=card):
             decision = f'choose a card for {card_label(card)}'
         case FlipSevenBonus():
@@ -125,7 +104,7 @@ def report_markdown(
     """Describe the table's current game, including hidden information, as Markdown."""
     game = table.game
     names = table.names
-    observation = table.observation
+    view = table.view
     lines = [
         '# Flip 7 bug report',
         '',
@@ -162,38 +141,39 @@ def report_markdown(
         '| Seat | Name | Player | Status | Cards | Unresolved | Round score | Total |',
         '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ]
-    for view in observation.players:
-        seat = table.seats[view.player]
-        cards = ', '.join(card_label(card) for card in view.cards) or '-'
-        unresolved = ', '.join(card_label(card) for card in view.unresolved) or '-'
+    for player in view.players:
+        seat = table.seats[player.seat]
+        cards = ', '.join(card_label(card) for card in player.cards) or '-'
+        unresolved = ', '.join(card_label(card) for card in player.unresolved) or '-'
         lines.append(
-            f'| {view.player} | {_cell(seat.name)} | {describe_bot(seat.bot)} '
-            f'| {view.status.name.lower()} | {cards} | {unresolved} '
-            f'| {view.round_score} | {view.total_score} |'
+            f'| {player.seat} | {_cell(seat.name)} | {describe_bot(seat.bot)} '
+            f'| {player.status.name.lower()} | {cards} | {unresolved} '
+            f'| {view.score(player.seat)} | {player.total_score} |'
         )
 
     lines += [
         '',
         '## Current state',
         '',
-        f'- **Round:** {observation.round_number}; **dealer:** {names[observation.dealer]}',
+        f'- **Round:** {view.round_number}; **dealer:** {names[view.dealer]}',
         f'- **Status:** {_status(table)}',
     ]
-    if observation.legal_actions:
-        actions = ', '.join(_action_text(a, names) for a in observation.legal_actions)
-        lines.append(f'- **Legal actions:** {actions}')
-    if observation.last_round is not None:
-        result = observation.last_round
+    if view.legal_moves:
+        moves = ', '.join(_move_text(move, names) for move in view.legal_moves)
+        lines.append(f'- **Legal actions:** {moves}')
+    if view.last_round is not None:
+        result = view.last_round
         scores = ', '.join(
             f'{names[i]} {score:+d} (total {total})'
             for i, (score, total) in enumerate(zip(result.scores, result.totals))
         )
         lines.append(f'- **Last round ({result.round_number}):** {scores}')
-    discard = ', '.join(card_label(card) for card in observation.discard) or 'empty'
+    discard = ', '.join(card_label(card) for card in view.discard) or 'empty'
     lines += [f'- **Discard pile:** {discard}', '', "### This round's events", '']
+    events = [e for e in game.history if e.round_number == view.round_number]
     lines += [
         f'{index}. {event_text(event, names)}'
-        for index, event in enumerate(observation.events, start=1)
+        for index, event in enumerate(events, start=1)
     ]
 
     deck = game.hidden_deck()

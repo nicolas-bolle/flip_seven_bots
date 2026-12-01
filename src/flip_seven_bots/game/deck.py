@@ -1,27 +1,25 @@
-"""The draw and discard piles."""
+"""The hidden order of the draw pile."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from random import Random
+from typing import Any
 
 from .model import Card
 
 
-def _card_order(card: Card) -> tuple[int, int]:
-    return card.kind.value, card.value
-
-
 class Deck:
-    """Manage draw and discard piles, with a supplied random generator.
+    """An ordering of the draw pile and the random generator used to reshuffle it.
 
-    Cards are shuffled on construction unless ``shuffle`` is false. The draw
-    pile's order is hidden from observations; the discard pile is public.
+    Cards are shuffled on construction unless ``shuffle`` is false. The pile's
+    contents and the discard pile are public and live in ``GameState``; this
+    holds only the order. Draws and reshuffles are logged so they can be
+    rolled back, restoring the order and the generator's state.
     """
 
     def __init__(self, cards: Iterable[Card], rng: Random, *, shuffle: bool = True):
         self._random = rng
         self._cards = list(cards)
-        self._discard: list[Card] = []
-        self._reshuffled = False
+        self._log: list[Card | tuple[Any, ...]] = []
         if shuffle:
             self._random.shuffle(self._cards)
 
@@ -34,65 +32,39 @@ class Deck:
         return len(self._cards)
 
     @property
-    def discard_pile(self) -> tuple[Card, ...]:
-        """Return a snapshot of the public discard pile."""
-        return tuple(self._discard)
-
-    @property
-    def composition(self) -> tuple[Card, ...]:
-        """The draw pile's cards in a fixed sorted order that reveals nothing about the draw order."""
-        return tuple(sorted(self._cards, key=_card_order))
-
-    @property
     def remaining(self) -> tuple[Card, ...]:
         """The hidden draw pile, next card first."""
         return tuple(reversed(self._cards))
 
-    def draw(self) -> tuple[Card, bool]:
-        """Draw the top card, reshuffling the discard pile first if needed.
-
-        Returns the card and whether a reshuffle happened. Raises
-        ``RuntimeError`` if both piles are empty.
-        """
-        reshuffled, self._reshuffled = self._reshuffled, False
+    def draw(self) -> Card:
+        """Draw the top card. Raises ``RuntimeError`` if the deck is empty."""
         if not self._cards:
-            if not self._discard:
-                raise RuntimeError('cannot draw: no cards are available to reshuffle')
-            self._reshuffle()
-            reshuffled = True
-        return self._cards.pop(), reshuffled
+            raise RuntimeError('cannot draw: the deck is empty')
+        card = self._cards.pop()
+        self._log.append(card)
+        return card
 
-    def stack(self, cards: Sequence[Card]) -> None:
-        """Move ``cards`` from the draw pile to its top so they are drawn next, in order.
-
-        If the draw pile is empty, the discard pile is reshuffled into it first,
-        as the next draw would do; that draw still reports the reshuffle.
-        Raises ``ValueError`` if the pile does not contain the cards.
-        """
-        if cards and not self._cards and self._discard:
-            self._reshuffle()
-            self._reshuffled = True
-        remaining = list(self._cards)
-        for card in cards:
-            if card not in remaining:
-                raise ValueError(f'{card!r} is not available to draw')
-            remaining.remove(card)
-        self._cards = remaining + list(reversed(cards))
-
-    def _reshuffle(self) -> None:
-        self._cards, self._discard = self._discard, []
+    def refill(self, cards: Iterable[Card]) -> None:
+        """Shuffle ``cards``, the discard pile in discard order, into the empty deck."""
+        if self._cards:
+            raise RuntimeError('cannot refill a deck that still has cards')
+        self._log.append(self._random.getstate())
+        self._cards = list(cards)
         self._random.shuffle(self._cards)
 
-    def discard(self, cards: Iterable[Card]) -> None:
-        """Add cards to the discard pile for a future reshuffle."""
-        self._discard.extend(cards)
+    def mark(self) -> int:
+        """A point to roll back to."""
+        return len(self._log)
 
-    def resample(self, rng: Random) -> None:
-        """Reorder the hidden draw pile from ``rng`` alone and use it for future shuffles.
-
-        Shuffling starts from the sorted composition, so the result does not
-        depend on (and cannot be inverted to reveal) the previous order.
-        """
-        self._random = rng
-        self._cards = list(self.composition)
-        self._random.shuffle(self._cards)
+    def rollback(self, mark: int) -> None:
+        """Undo draws and refills made since ``mark``, newest first."""
+        log = self._log
+        if not 0 <= mark <= len(log):
+            raise ValueError('mark is not in this deck')
+        while len(log) > mark:
+            entry = log.pop()
+            if isinstance(entry, Card):
+                self._cards.append(entry)
+            else:
+                self._cards = []
+                self._random.setstate(entry)

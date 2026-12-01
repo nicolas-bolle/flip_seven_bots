@@ -4,9 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from random import Random
 
-from flip_seven_bots.bots import Bot
-from flip_seven_bots.game import Action, Game, Observation, RoundResult, Rules
-from flip_seven_bots.simulation import end_bots, start_bots
+from flip_seven_bots.game import Bot, Game, GameView, Move, RoundResult, Rules
 
 MINIMUM_BOT_TIME_SECONDS = 1
 
@@ -17,11 +15,11 @@ def seeded_game(player_count: int, seed: int, *, rules: Rules | None = None) -> 
 
 
 @dataclass(frozen=True)
-class Move:
+class RecordedMove:
     """A player's recorded decision, including choices made by bots."""
 
     player: int
-    action: Action
+    move: Move
 
 
 @dataclass(frozen=True)
@@ -85,13 +83,14 @@ class Table:
         return self._game
 
     @property
-    def observation(self) -> Observation:
-        """Public view from the current player's seat, or seat zero after game end.
+    def view(self) -> GameView:
+        """A snapshot from the current player's seat, or seat zero after game end.
 
-        Legal actions are present even when the current player is a bot; use
-        ``human_to_act`` to decide whether human input is allowed.
+        Legal moves are present even when the current player is a bot; use
+        ``human_to_act`` to decide whether human input is allowed. The
+        snapshot does not change as the game advances.
         """
-        return self._game.observe(self._game.current_player or 0)
+        return self._game.view(self._game.current_player or 0)
 
     @property
     def round_summary(self) -> RoundResult | None:
@@ -109,7 +108,7 @@ class Table:
         return self._starting_dealer
 
     @property
-    def moves(self) -> tuple[Move, ...]:
+    def moves(self) -> tuple[RecordedMove, ...]:
         """Every decision made in the current game, in order."""
         return tuple(self._moves)
 
@@ -149,19 +148,21 @@ class Table:
             )
         else:
             self._game = self._new_game(len(self.seats), self._game_seed)
-        start_bots(self._game, [seat.bot for seat in self.seats])
-        self._starting_dealer = self._game.observe(0).dealer
-        self._moves: list[Move] = []
+        for index, seat in enumerate(self.seats):
+            if seat.bot is not None:
+                seat.bot.on_game_start(index, len(self.seats), self._game.rules)
+        self._starting_dealer = self._game.dealer
+        self._moves: list[RecordedMove] = []
         self._shown_round = 0
         self._round_summary: RoundResult | None = None
         self._bot_due: int | None = None
         self._check_round_summary()
 
-    def choose(self, action: Action) -> None:
+    def choose(self, move: Move) -> None:
         """Apply a human decision; raise ``ValueError`` if no human may act."""
         if self.human_to_act is None:
             raise ValueError("it is not a human player's turn")
-        self._apply(action)
+        self._apply(move)
 
     def dismiss_summary(self) -> None:
         """Dismiss the completed-round summary and allow play to continue."""
@@ -183,16 +184,18 @@ class Table:
             return
         bot = self.seats[player].bot
         assert bot is not None  # only human seats have no bot
-        self._apply(bot.choose_action(self._game.observe(player)))
+        self._apply(bot.choose(self._game.view(player)))
 
-    def _apply(self, action: Action) -> None:
+    def _apply(self, move: Move) -> None:
         player = self._game.current_player
-        assert player is not None  # callers only apply actions on someone's turn
+        assert player is not None  # callers only apply moves on someone's turn
         # Recorded first so a report written after a crash includes the failing move.
-        self._moves.append(Move(player, action))
-        self._game.apply(action)
+        self._moves.append(RecordedMove(player, move))
+        self._game.apply(move)
         if self._game.is_finished:
-            end_bots(self._game, [seat.bot for seat in self.seats])
+            for index, seat in enumerate(self.seats):
+                if seat.bot is not None:
+                    seat.bot.on_game_end(self._game.view(index))
         self._bot_due = None
         self._check_round_summary()
 

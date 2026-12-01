@@ -10,7 +10,7 @@ import pygame
 import pytest
 
 from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
-from flip_seven_bots.game import Action, Observation
+from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.gui.tournament import app, run_scene
 from flip_seven_bots.gui.tournament.run_scene import (
     CHART,
@@ -307,8 +307,8 @@ def test_finished_chart_draws_fitted_ratings_and_confidence_bars(
 
 
 def test_bot_errors_are_shown_instead_of_crashing() -> None:
-    class Broken:
-        def choose_action(self, observation: Observation) -> Action:
+    class Broken(Bot):
+        def choose(self, view: GameView) -> Move:
             raise RuntimeError('boom')
 
     scene = TournamentScene(

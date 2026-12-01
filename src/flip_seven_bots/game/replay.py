@@ -3,9 +3,10 @@
 import json
 import re
 from pathlib import Path
+from typing import Any
 
-from .engine import Game
-from .model import Action, ActionType
+from .game import Game
+from .model import Hit, Move, PickCard, Stay, TakeBonus, Target
 from .rules import Rules, VengeanceRules
 
 REPORT_FORMAT = 1
@@ -48,11 +49,39 @@ def replay(report: Path | str, *, moves: int | None = None) -> Game:
                 f'replay diverged at move {index}: expected player {move["player"]}, '
                 f'game is waiting for {game.current_player}'
             )
-        game.apply(
-            Action(
-                ActionType[move['action'].upper()],
-                move.get('target'),
-                move.get('card_index'),
-            )
-        )
+        game.apply(_move(move))
     return game
+
+
+def move_json(player: int, move: Move) -> dict[str, object]:
+    """A move as bug reports save it; ``replay`` reads it back."""
+    data: dict[str, object] = {'player': player}
+    match move:
+        case Hit():
+            data['action'] = 'hit'
+        case Stay():
+            data['action'] = 'stay'
+        case TakeBonus():
+            data['action'] = 'take_bonus'
+        case Target(seat=seat):
+            data |= {'action': 'choose_target', 'target': seat}
+        case PickCard(owner=owner, index=index):
+            data |= {'action': 'choose_card', 'target': owner, 'card_index': index}
+    return data
+
+
+def _move(data: dict[str, Any]) -> Move:
+    """Read a move saved by a bug report."""
+    match data['action']:
+        case 'hit':
+            return Hit()
+        case 'stay':
+            return Stay()
+        case 'take_bonus':
+            return TakeBonus()
+        case 'choose_target':
+            return Target(data['target'])
+        case 'choose_card':
+            return PickCard(data['target'], data['card_index'])
+        case action:
+            raise ValueError(f'unknown replay action: {action!r}')

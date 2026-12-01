@@ -30,12 +30,21 @@ quote-style = "single"
 [tool.ruff.lint]
 unfixable = ['F401']
 
+# Shared by Pylance and the pyright command, so the editor and CI agree.
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
     "ipywidgets>=8.1.9",
     "nbformat>=5.11.1",
     "pandas-stubs>=3.1.0.261029",
+    "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",

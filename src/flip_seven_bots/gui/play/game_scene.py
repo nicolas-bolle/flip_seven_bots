@@ -10,8 +10,6 @@ from pathlib import Path
 import pygame
 
 from flip_seven_bots.game import (
-    Action,
-    ActionType,
     Card,
     CardDrawn,
     CardType,
@@ -19,13 +17,19 @@ from flip_seven_bots.game import (
     ChooseTarget,
     FlipSevenBonus,
     GameEvent,
+    GameView,
+    Hit,
     HitOrStay,
-    Observation,
+    Move,
+    PickCard,
+    Player,
     PlayerStatus,
-    PlayerView,
     RoundEnded,
     RoundResult,
     RoundStarted,
+    Stay,
+    TakeBonus,
+    Target,
 )
 
 from ..common.text import card_label, event_text
@@ -112,11 +116,11 @@ class Command(Enum):
 
 @dataclass(frozen=True)
 class Button:
-    """Clickable region for a game action or UI command, with an optional key."""
+    """Clickable region for a game move or UI command, with an optional key."""
 
     rect: pygame.Rect
     label: str
-    action: Action | Command
+    action: Move | Command
     shortcut: int | None = None
 
 
@@ -182,12 +186,12 @@ def _seat_key(player: int) -> tuple[str, int] | None:
     return None
 
 
-def _shown_cards(player: PlayerView) -> tuple[Card, ...]:
+def _shown_cards(player: Player) -> tuple[Card, ...]:
     """Cards drawn in a player's panel: the hand, then cards awaiting resolution.
 
-    The hand comes first so that ``CHOOSE_CARD`` indices still address it.
+    The hand comes first so that ``PickCard`` indices still address it.
     """
-    return player.cards + player.unresolved
+    return (*player.cards, *player.unresolved)
 
 
 def _card_rects(cards: Sequence[Card], rect: pygame.Rect) -> list[pygame.Rect]:
@@ -195,7 +199,7 @@ def _card_rects(cards: Sequence[Card], rect: pygame.Rect) -> list[pygame.Rect]:
 
     Non-number cards come first, then numbers. Cards overlap, later ones on
     top, when the row would not otherwise fit. Keeping the original indices
-    lets a click map back to ``CHOOSE_CARD`` even though the row is sorted.
+    lets a click map back to ``PickCard`` even though the row is sorted.
     """
     groups = (
         sorted(
@@ -263,25 +267,24 @@ def _history_lines() -> int:
     return (_history_box().height - 16) // HISTORY_LINE
 
 
-def _action_button(action: Action, rect: pygame.Rect) -> Button:
-    match action:
-        case Action(kind=ActionType.HIT):
-            return Button(rect, 'Hit  [H]', action, pygame.K_h)
-        case Action(kind=ActionType.STAY):
-            return Button(rect, 'Stay  [S]', action, pygame.K_s)
-        case Action(kind=ActionType.TAKE_BONUS):
-            return Button(rect, 'Take bonus  [B]', action, pygame.K_b)
-    raise ValueError(f'unsupported action: {action}')
+def _action_button(move: Move, rect: pygame.Rect) -> Button:
+    match move:
+        case Hit():
+            return Button(rect, 'Hit  [H]', move, pygame.K_h)
+        case Stay():
+            return Button(rect, 'Stay  [S]', move, pygame.K_s)
+        case TakeBonus():
+            return Button(rect, 'Take bonus  [B]', move, pygame.K_b)
+    raise ValueError(f'unsupported move: {move}')
 
 
-def _target_button(action: Action, names: Sequence[str], board: pygame.Rect) -> Button:
+def _target_button(move: Target, names: Sequence[str], board: pygame.Rect) -> Button:
     """A player's whole board is the button for choosing them."""
-    assert action.target is not None
-    key = _seat_key(action.target)
+    key = _seat_key(move.seat)
     if key is None:
-        return Button(board, names[action.target], action)
+        return Button(board, names[move.seat], move)
     label, shortcut = key
-    return Button(board, f'{names[action.target]}  [{label}]', action, shortcut)
+    return Button(board, f'{names[move.seat]}  [{label}]', move, shortcut)
 
 
 class GameScene:
@@ -306,7 +309,7 @@ class GameScene:
         self._pause_started: int | None = None
         self._draws: deque[_AnimatedDraw] = deque()
         self._draw_started: int | None = None
-        self._previous_round: Observation | None = None
+        self._previous_round: GameView | None = None
         self._history_open = False
         self._history_scroll = 0
         self._title_font = pygame.font.Font(None, 42)
@@ -380,28 +383,24 @@ class GameScene:
             )
         if table.human_to_act is None:
             return ()
-        observation = table.observation
-        boards = _player_rects(len(observation.players))
+        view = table.view
+        boards = _player_rects(len(view.players))
         buttons = []
         controls = []
-        for action in observation.legal_actions:
-            match action:
-                case Action(
-                    kind=ActionType.CHOOSE_CARD,
-                    target=int(target),
-                    card_index=int(index),
-                ):
-                    cards = _shown_cards(observation.players[target])
-                    rects = _visible_card_rects(_card_rects(cards, boards[target]))
-                    buttons.append(Button(rects[index], '', action))
-                case Action(kind=ActionType.CHOOSE_TARGET, target=int(target)):
-                    buttons.append(_target_button(action, table.names, boards[target]))
+        for move in view.legal_moves:
+            match move:
+                case PickCard(owner=owner, index=index):
+                    cards = _shown_cards(view.players[owner])
+                    rects = _visible_card_rects(_card_rects(cards, boards[owner]))
+                    buttons.append(Button(rects[index], '', move))
+                case Target(seat=seat):
+                    buttons.append(_target_button(move, table.names, boards[seat]))
                 case _:
-                    controls.append(action)
+                    controls.append(move)
         y = TURN_BOX.bottom - 62
-        for index, action in enumerate(controls):
+        for index, move in enumerate(controls):
             rect = pygame.Rect(TURN_BOX.x + 16 + index * 202, y, 190, 48)
-            buttons.append(_action_button(action, rect))
+            buttons.append(_action_button(move, rect))
         return tuple(buttons)
 
     def handle_event(self, event: pygame.event.Event) -> None:
@@ -438,9 +437,11 @@ class GameScene:
                 self._pause()
             case Button(action=Command.CLOSE_HISTORY):
                 self._close_history()
-            case Button(action=Action() as action):
-                before = self._table.observation
-                self._table.choose(action)
+            case Button(
+                action=Hit() | Stay() | Target() | PickCard() | TakeBonus() as move
+            ):
+                before = self._table.view
+                self._table.choose(move)
                 self._queue_draws(before)
 
     def _scroll_history(self, event: pygame.event.Event) -> bool:
@@ -496,7 +497,7 @@ class GameScene:
             if not self._animating:
                 self._draw_started = None
             return
-        before = self._table.observation
+        before = self._table.view
         moves = len(self._table.moves)
         self._table.update(now)
         if len(self._table.moves) != moves:
@@ -505,7 +506,7 @@ class GameScene:
     @property
     def _swap_first(self) -> tuple[int, int] | None:
         """The first card chosen for a pending Swap, kept highlighted until the second."""
-        match self._table.observation.decision:
+        match self._table.view.decision:
             case ChooseCard(first=first):
                 return first
         return None
@@ -521,20 +522,20 @@ class GameScene:
             )
         )
 
-    def _queue_draws(self, before: Observation | None) -> None:
+    def _queue_draws(self, before: GameView | None) -> None:
         """Queue recent draws and identify cards still present in the new hand.
 
         A draw can be resolved or discarded before animation starts. Comparing
-        hand counts with the previous observation distinguishes those cards
+        hand counts with the previous view distinguishes those cards
         from draws that should remain visible after their animation.
         """
-        after = self._table.observation
+        after = self._table.view
         if before is not None and before.round_number != after.round_number:
             self._previous_round = before
         added = [
             Counter(_shown_cards(player))
             - (
-                Counter(_shown_cards(before.players[player.player]))
+                Counter(_shown_cards(before.players[player.seat]))
                 if before is not None and before.round_number == after.round_number
                 else Counter()
             )
@@ -596,29 +597,24 @@ class GameScene:
     ) -> None:
         """Draw the current table, pending animations, overlays, and controls."""
         table = self._table
-        observation = table.observation
+        view = table.view
         if (
             self._animating
             and self._previous_round is not None
             and self._draws[0].event.round_number == self._previous_round.round_number
         ):
-            observation = self._previous_round
+            view = self._previous_round
         screen.fill(BACKGROUND)
         buttons = self.buttons()
-        self._draw_header(screen, observation)
-        self._draw_controls(screen, observation)
+        self._draw_header(screen, view)
+        self._draw_controls(screen, view)
         self._draw_deck(screen)
         self._draw_activity(screen)
 
-        boards = _player_rects(len(observation.players))
-        for player, rect in zip(observation.players, boards):
-            self._draw_player(screen, player, rect, observation)
-        targets = {
-            b.action.target
-            for b in buttons
-            if isinstance(b.action, Action)
-            and b.action.kind is ActionType.CHOOSE_TARGET
-        }
+        boards = _player_rects(len(view.players))
+        for player, rect in zip(view.players, boards):
+            self._draw_player(screen, player, rect, view)
+        targets = {b.action.seat for b in buttons if isinstance(b.action, Target)}
         if targets:
             shade = pygame.Surface(boards[0].size, pygame.SRCALPHA)
             shade.fill((0, 0, 0, 120))
@@ -627,18 +623,18 @@ class GameScene:
                     screen.blit(shade, rect)
         if self._swap_first is not None and not self._animating:
             owner, index = self._swap_first
-            cards = _shown_cards(observation.players[owner])
+            cards = _shown_cards(view.players[owner])
             rect = _card_rects(cards, boards[owner])[index]
             pygame.draw.rect(
                 screen, ACCENT, rect.inflate(4, 4), width=2, border_radius=6
             )
         if self._animating:
-            self._draw_animation(screen, observation)
+            self._draw_animation(screen, view)
 
         if table.round_summary is not None and not self._animating:
             self._draw_round_summary(screen, table.round_summary)
         elif table.game.is_finished and not self._animating:
-            self._draw_game_over(screen, observation)
+            self._draw_game_over(screen, view)
 
         if self._report_text is not None:
             self._draw_report_dialog(screen, self._report_text)
@@ -650,14 +646,14 @@ class GameScene:
         for button in buttons:
             self._draw_button(screen, button, mouse_pos)
 
-    def _draw_header(self, screen: pygame.Surface, observation: Observation) -> None:
+    def _draw_header(self, screen: pygame.Surface, view: GameView) -> None:
         self._text(screen, self._title_font, 'FLIP 7', (35, 22), ACCENT)
-        dealer = self._table.names[observation.dealer]
+        dealer = self._table.names[view.dealer]
         self._text(
             screen,
             self._font,
             self._fit(
-                f'Round {observation.round_number}  |  Dealer: {dealer}',
+                f'Round {view.round_number}  |  Dealer: {dealer}',
                 self._font,
                 TURN_BOX.x - 50,
             ),
@@ -667,8 +663,7 @@ class GameScene:
         self._text(
             screen,
             self._font,
-            f'Deck: {observation.cards_remaining}  |  '
-            f'Discard: {len(observation.discard)}',
+            f'Deck: {view.cards_remaining}  |  Discard: {len(view.discard)}',
             (35, 94),
             MUTED,
         )
@@ -721,13 +716,13 @@ class GameScene:
     def _draw_player(
         self,
         screen: pygame.Surface,
-        player: PlayerView,
+        player: Player,
         rect: pygame.Rect,
-        observation: Observation,
+        view: GameView,
     ) -> None:
-        color = PANEL_ALT if player.player in self._table.humans else PANEL
+        color = PANEL_ALT if player.seat in self._table.humans else PANEL
         pygame.draw.rect(screen, color, rect, border_radius=12)
-        if player.player == observation.current_player:
+        if player.seat == view.current_player:
             pygame.draw.rect(screen, PROMPT, rect, width=3, border_radius=12)
 
         status, status_color = {
@@ -736,25 +731,25 @@ class GameScene:
             PlayerStatus.BUSTED: ('BUSTED', DANGER),
         }[player.status]
         waiting = any(
-            draw.event.player == player.player
-            and draw.event.round_number == observation.round_number
+            draw.event.player == player.seat
+            and draw.event.round_number == view.round_number
             for draw in self._draws
         )
         if waiting:
             status, status_color = '...', MUTED
-        key = _seat_key(player.player)
+        key = _seat_key(player.seat)
         if key is not None:
             badge = pygame.Rect(rect.x + 12, rect.y + 10, 24, 24)
             pygame.draw.rect(screen, BUTTON, badge, border_radius=6)
             label = self._small_font.render(key[0], True, TEXT)
             screen.blit(label, label.get_rect(center=badge.center))
-        live_score = '...' if waiting else str(player.round_score)
+        live_score = '...' if waiting else str(view.score(player.seat))
         score = f'Total: {player.total_score}    Live round: {live_score}'
         score_x = rect.right - 14 - self._font.size(score)[0]
         self._text(screen, self._font, score, (score_x, rect.y + 14))
         status_width = self._small_font.size('BUSTED')[0]
         name = self._fit(
-            self._table.names[player.player],
+            self._table.names[player.seat],
             self._heading_font,
             score_x - rect.x - 44 - status_width - 30,
         )
@@ -782,8 +777,8 @@ class GameScene:
             draw.event.card
             for draw in self._draws
             if draw.in_hand
-            and draw.event.round_number == observation.round_number
-            and draw.event.player == player.player
+            and draw.event.round_number == view.round_number
+            and draw.event.player == player.seat
         )
         # Cards still flying in are the most recently added copies.
         shown = []
@@ -814,11 +809,11 @@ class GameScene:
         if inner.width > 4 and inner.height > 4:
             pygame.draw.rect(screen, ACCENT, inner, width=1, border_radius=radius // 2)
 
-    def _draw_animation(self, screen: pygame.Surface, observation: Observation) -> None:
+    def _draw_animation(self, screen: pygame.Surface, view: GameView) -> None:
         draw = self._draws[0]
         event = draw.event
-        player = observation.players[event.player]
-        panel = _player_rects(len(observation.players))[event.player]
+        player = view.players[event.player]
+        panel = _player_rects(len(view.players))[event.player]
         cards = _shown_cards(player)
         if draw.in_hand:
             hidden_count = sum(
@@ -933,10 +928,10 @@ class GameScene:
                 ACCENT if isinstance(event, RoundStarted | RoundEnded) else MUTED,
             )
 
-    def _draw_controls(self, screen: pygame.Surface, observation: Observation) -> None:
+    def _draw_controls(self, screen: pygame.Surface, view: GameView) -> None:
         pygame.draw.rect(screen, PANEL, TURN_BOX, border_radius=12)
         table = self._table
-        player = observation.current_player
+        player = view.current_player
         hint = None
         if self._animating:
             message = 'Dealing cards...'
@@ -953,7 +948,7 @@ class GameScene:
                 else f"{table.names[player]}'s turn"
             )
             hint = 'Click a button or use its shortcut key.'
-            match observation.decision:
+            match view.decision:
                 case ChooseCard(card=card, first=first):
                     step = 'second' if first is not None else 'first'
                     choice = (
@@ -1056,10 +1051,10 @@ class GameScene:
                 (rect.x + 28, rect.y + 120 + index * spacing),
             )
 
-    def _draw_game_over(self, screen: pygame.Surface, observation: Observation) -> None:
+    def _draw_game_over(self, screen: pygame.Surface, view: GameView) -> None:
         rect = self._overlay(screen, 'Game over')
         names = self._table.names
-        winners = ', '.join(names[index] for index in observation.winners)
+        winners = ', '.join(names[index] for index in view.winners)
         self._text(
             screen,
             self._heading_font,
@@ -1068,7 +1063,7 @@ class GameScene:
             ACTIVE,
         )
         spacing = min(35, (rect.height - 235) // len(names))
-        for index, player in enumerate(observation.players):
+        for index, player in enumerate(view.players):
             self._text(
                 screen,
                 self._font,
@@ -1118,10 +1113,7 @@ class GameScene:
         self, screen: pygame.Surface, button: Button, mouse_pos: tuple[int, int] | None
     ) -> None:
         hovered = mouse_pos is not None and button.rect.collidepoint(mouse_pos)
-        if (
-            isinstance(button.action, Action)
-            and button.action.kind is ActionType.CHOOSE_TARGET
-        ):
+        if isinstance(button.action, Target):
             if hovered:
                 glow = pygame.Surface(button.rect.size, pygame.SRCALPHA)
                 pygame.draw.rect(glow, (*PROMPT, 40), glow.get_rect(), border_radius=12)
@@ -1134,10 +1126,7 @@ class GameScene:
                 border_radius=12,
             )
             return
-        if (
-            isinstance(button.action, Action)
-            and button.action.kind is ActionType.CHOOSE_CARD
-        ):
+        if isinstance(button.action, PickCard):
             pygame.draw.rect(
                 screen,
                 PROMPT,
@@ -1149,7 +1138,7 @@ class GameScene:
         pygame.draw.rect(
             screen, BUTTON_HOVER if hovered else BUTTON, button.rect, border_radius=8
         )
-        if isinstance(button.action, Action):
+        if not isinstance(button.action, Command):
             pygame.draw.rect(
                 screen,
                 PROMPT,

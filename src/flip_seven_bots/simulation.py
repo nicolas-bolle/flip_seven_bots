@@ -1,37 +1,32 @@
 """Run bots against each other without a graphical interface."""
 
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
 
-from .game import Game, Observation, Rules
-
-if TYPE_CHECKING:
-    from .bots.base import Bot
+from .game import Bot, Game, Rules
 
 # Far above any real game; guards against rules (e.g. a custom deck) that make
 # the target score unreachable, which would otherwise loop forever.
 _MAX_DECISIONS = 100_000
 
 
-def run(
-    game: Game,
-    bots: Sequence[Bot],
-    *,
-    stop: Callable[[Game], bool] | None = None,
-) -> None:
-    """Advance an existing game with one bot per seat, in seat order.
+def run(game: Game, *, stop: Callable[[Game], bool] | None = None) -> None:
+    """Advance a game with the bots it holds for each seat.
 
     Stop when the game ends or ``stop(game)`` becomes true, checking the
-    predicate before each decision. Raise ``RuntimeError`` if the game still
-    needs a decision after 100,000 decisions.
+    predicate before each decision. Raise ``ValueError`` if a seat without a
+    bot must decide, and ``RuntimeError`` if the game still needs a decision
+    after 100,000 decisions.
     """
     decisions = 0
     while not game.is_finished and not (stop is not None and stop(game)):
         if decisions == _MAX_DECISIONS:
             raise RuntimeError(f'game exceeded {_MAX_DECISIONS} decisions')
-        player = game.current_player
-        assert player is not None  # an unfinished game always awaits a decision
-        game.apply(bots[player].choose_action(game.observe(player)))
+        seat = game.current_player
+        assert seat is not None  # an unfinished game always awaits a decision
+        bot = game.bots[seat]
+        if bot is None:
+            raise ValueError(f'seat {seat} has no bot')
+        game.apply(bot.choose(game.view(seat)))
         decisions += 1
 
 
@@ -41,31 +36,29 @@ def play_game(
     seed: int | None = None,
     dealer: int = 0,
     rules: Rules | None = None,
-) -> Observation:
-    """Play one game and return the final public observation.
+) -> Game:
+    """Play one game and return the finished game.
 
     The seed controls the deck; bots are responsible for their own randomness.
-    ``dealer`` is a zero-based seat ID. The returned observation is from seat
-    zero's perspective and contains the final scores and winners.
+    ``dealer`` is a zero-based seat ID. The game's ``winners`` and players'
+    ``total_score`` hold the result.
     """
-    game = Game(len(bots), rules=rules, seed=seed, dealer=dealer)
-    start_bots(game, bots)
-    run(game, bots)
-    end_bots(game, bots)
-    return game.observe(0)
+    game = Game(len(bots), rules=rules, seed=seed, dealer=dealer, bots=bots)
+    start_bots(game)
+    run(game)
+    end_bots(game)
+    return game
 
 
-def start_bots(game: Game, bots: Sequence[Bot | None]) -> None:
-    """Notify bots implementing the optional game-start hook."""
-    for seat, bot in enumerate(bots):
-        hook = getattr(bot, 'on_game_start', None)
-        if hook is not None:
-            hook(seat, len(bots), game.rules)
+def start_bots(game: Game) -> None:
+    """Call each bot's game-start hook."""
+    for seat, bot in enumerate(game.bots):
+        if bot is not None:
+            bot.on_game_start(seat, len(game.bots), game.rules)
 
 
-def end_bots(game: Game, bots: Sequence[Bot | None]) -> None:
-    """Notify bots implementing the optional game-end hook."""
-    for seat, bot in enumerate(bots):
-        hook = getattr(bot, 'on_game_end', None)
-        if hook is not None:
-            hook(game.observe(seat))
+def end_bots(game: Game) -> None:
+    """Call each bot's game-end hook with a view of the finished game."""
+    for seat, bot in enumerate(game.bots):
+        if bot is not None:
+            bot.on_game_end(game.view(seat))
