@@ -70,10 +70,13 @@ Registration lets bot files name the kind `careful`. Save a configured bot to
 the `bots/` folder in the working directory:
 
 ```python
-from flip_seven_bots.bots import save_bot
+from flip_seven_bots.bots import BotSpec
 from flip_seven_bots.bots.careful import CarefulBot
 
-save_bot(CarefulBot(threshold=25), 'bots/careful-25.toml', name='Careful 25')
+spec = BotSpec.from_bot(CarefulBot(threshold=25), name='Careful 25')
+spec.dump('bots/careful-25.toml')
+spec = BotSpec.load('bots/careful-25.toml')
+bot = spec(random_state=42)
 ```
 
 The file name, `careful-25`, is now a bot name in every command and setup
@@ -88,11 +91,16 @@ commit = "1baff78"
 threshold = 25
 ```
 
-`name` is the display name (default: the file name) and `commit` records the
+`name` is the required, non-blank display name and `commit` records the
 code that saved it; edit either freely. Array parameters are saved to an
 `.npz` file beside the TOML file, named by its `arrays` entry. A bot file is
 only promised to work with the code that saved it; loading reports a clear
 error if a parameter is missing, unknown, or of the wrong type or shape.
+
+For in-memory serialization, `toml, npz = spec.dumps()` returns the TOML text
+and, for array parameters, NPZ bytes; `BotSpec.loads(toml, npz)` reads them
+back. `dump` and `load` do the same with files, and every way of saving or
+loading checks the parameters, including by constructing the bot.
 
 A name used both by a bundled preset (in `src/flip_seven_bots/bots/presets/`)
 and by a file in `bots/` is an error. To bundle a bot, add its file to
@@ -125,8 +133,8 @@ with `Game(..., deck=Deck.stacked(cards))`.
 - An instance of a bot following the rules above, used only as a prototype.
   `fresh` builds a copy with the same parameters and a new random state for
   every game.
-- A `LoadedBot` from `resolve(name)` or `load_bot(path)`, which does the same
-  for a bot file.
+- A `BotSpec` from `resolve(name)`, `BotSpec.load(path)`, or
+  `BotSpec.from_bot(bot, name=...)`, which constructs a bot for each game.
 - A factory that takes one positional random state and returns a new bot. Use this for
   bots whose parameters can't be read back; their instances are rejected.
 

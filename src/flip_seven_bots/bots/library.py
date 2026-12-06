@@ -7,7 +7,7 @@ from importlib.resources import as_file, files
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from .files import LoadedBot, load_bot
+from .files import BotSpec
 
 PRESETS = (
     'random',
@@ -60,7 +60,7 @@ def location(name: str) -> Path | None:
     return _user_bots().get(name)
 
 
-def resolve(text: str) -> LoadedBot:
+def resolve(text: str) -> BotSpec:
     """Load a bot from ``[NAME=]BOT``, where BOT is a bot name or a ``.toml`` path.
 
     NAME, if given, replaces the file's display name. Raises ``ValueError`` with
@@ -73,7 +73,7 @@ def resolve(text: str) -> LoadedBot:
     if separator and not display:
         raise ValueError('a bot name must not be blank')
     if source.endswith('.toml'):
-        loaded = load_bot(source)
+        loaded = BotSpec.load(source)
     else:
         library = _library()
         if source not in library:
@@ -82,7 +82,7 @@ def resolve(text: str) -> LoadedBot:
                 'or give a path ending in .toml'
             )
         with as_file(library[source]) as path:
-            loaded = load_bot(path)
+            loaded = BotSpec.load(path)
     return replace(loaded, source=source, name=display or loaded.name)
 
 

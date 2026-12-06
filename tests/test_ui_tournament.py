@@ -10,12 +10,11 @@ import pygame
 import pytest
 
 from flip_seven_bots.bots import (
+    BotSpec,
     EVWithBonus,
     ExpectedValueBot,
-    LoadedBot,
     RandomBot,
     ThresholdBot,
-    save_bot,
 )
 from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.gui.tournament import app, run_scene
@@ -76,8 +75,8 @@ def quick_options(**changes: object) -> TournamentOptions:
 
 
 def prototype(bot: object) -> Bot:
-    assert isinstance(bot, LoadedBot)
-    return bot.bot
+    assert isinstance(bot, BotSpec)
+    return bot(None)
 
 
 def wait_until(
@@ -161,7 +160,7 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
     assert isinstance(random_row, ThresholdBot) and random_row.threshold == 20
     assert isinstance(prototype(result.bots['Threshold 30 2']), ExpectedValueBot)
     added = result.bots['Threshold 30 3']
-    assert isinstance(added, LoadedBot) and added.source == 'threshold-30'
+    assert isinstance(added, BotSpec) and added.source == 'threshold-30'
     assert (result.games, result.players_per_game, result.random_state) == (12, 2, 7)
     assert result.jobs == 2
     assert result.vengeance and not result.brutal and result.k_factor == 16
@@ -171,14 +170,14 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     tmp_path: Path,
 ) -> None:
     path = str(tmp_path / 'mine.toml')
-    save_bot(ThresholdBot(threshold=27), path)
+    BotSpec.from_bot(ThresholdBot(threshold=27), name='Threshold 27').dump(path)
     scene = TournamentSetupScene(parse_options(['--bot', path, '--bot', 'random']))
     bot = _row_rects(0)[1]
     for _ in range(7):  # six presets, then back to the file
         click(scene, bot)
     assert scene.bots[0].source == path
 
-    Path(path).write_text('kind = "threshold"')
+    Path(path).write_text('kind = "threshold"\nname = "Mine"')
     click(scene, START_BUTTON)
     assert scene.result is None
     assert scene.error == f'{path}: missing parameters: threshold'

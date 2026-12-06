@@ -4,7 +4,7 @@ from pathlib import Path
 import pygame
 import pytest
 
-from flip_seven_bots.bots import ExpectedValueBot, ThresholdBot, save_bot
+from flip_seven_bots.bots import BotSpec, ExpectedValueBot, ThresholdBot
 from flip_seven_bots.gui.play.options import MAX_PLAYERS, bot_seat
 from flip_seven_bots.gui.play.setup_scene import (
     ADD_BUTTON,
@@ -90,14 +90,14 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     tmp_path: Path,
 ) -> None:
     path = str(tmp_path / 'mine.toml')
-    save_bot(ThresholdBot(threshold=27), path)
+    BotSpec.from_bot(ThresholdBot(threshold=27), name='Threshold 27').dump(path)
     scene = SetupScene([bot_seat(f'Mine={path}')])
     bot = _row_rects(0)[1]
     for _ in range(8):  # human, six presets, then back to the file
         click(scene, bot)
     assert scene.players[0].bot == path
 
-    Path(path).write_text('kind = "threshold"')
+    Path(path).write_text('kind = "threshold"\nname = "Mine"')
     click(scene, START_BUTTON)
     assert scene.result is None
     assert scene.error == f'{path}: missing parameters: threshold'

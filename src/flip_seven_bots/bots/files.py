@@ -1,22 +1,24 @@
-"""Save bots to files and load them back.
+"""Bot specs: a bot's kind and parameters, saved as TOML bot files.
 
-A bot file is TOML naming a registered kind and its parameters. Array
-parameters are stored in an NPZ file beside it::
+A bot file names a registered kind, a display name, and the parameters.
+Array parameters are stored in an NPZ file beside it::
 
     kind = "threshold"        # required: a registered kind
-    name = "Threshold 30"     # optional display name; defaults to the file stem
-    commit = "1baff78"        # written by save_bot; ignored on load
+    name = "Threshold 30"     # required: display name
+    commit = "1baff78"        # written when saving; ignored when loading
     arrays = "champion.npz"   # only with array parameters; relative to this file
 
-    [params]                  # one key per parameter
+    [params]                  # one key per non-array parameter
     threshold = 30
 """
 
 import hashlib
 import io
 import tomllib
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import tomli_w
@@ -24,130 +26,237 @@ import tomli_w
 from flip_seven_bots.provenance import git_commit
 
 from . import kinds
-from .base import Bot, fresh, parameter_values
+from .base import Bot, parameter_values
 
 _KEYS = {'kind', 'name', 'commit', 'arrays', 'params'}
 
 
 @dataclass(frozen=True)
-class LoadedBot:
-    """A bot loaded from a file; call it with a random state for a fresh bot per game."""
+class BotSpec:
+    """A bot's class and parameters, without a constructed bot.
 
-    source: str
-    """The name or path the bot was requested by."""
+    Call a spec with a random state to construct a fresh bot for one game.
+    Specs pickle, so tournaments can send them to worker processes.
+    """
 
     name: str
     """Display name."""
 
-    bot: Bot
-    """Prototype holding the parameters; never played directly."""
+    bot_type: type[Bot]
 
-    sha256: str
-    """Hash of the TOML bytes followed by the NPZ bytes, if any."""
+    params: dict[str, object]
+    """``__init__`` arguments other than ``random_state``; shared, not copied,
+    with every bot constructed."""
+
+    source: str | None = None
+    """The bot name or path this spec was loaded from, if any."""
+
+    sha256: str | None = None
+    """Hash of the bot file's TOML followed by its NPZ bytes, if loaded."""
 
     def __call__(self, random_state: int | None) -> Bot:
-        return fresh(self.bot, random_state)
+        """Construct a fresh bot with these parameters."""
+        # Registration and from_bot check that __init__ accepts random_state.
+        bot_type = cast('Callable[..., Bot]', self.bot_type)
+        return bot_type(**self.params, random_state=random_state)
+
+    @classmethod
+    def from_bot(cls, bot: Bot, *, name: str) -> BotSpec:
+        """The spec of ``bot``, read from the attributes storing its parameters."""
+        return cls(name=name, bot_type=type(bot), params=parameter_values(bot))
+
+    @classmethod
+    def load(cls, path: str | Path) -> BotSpec:
+        """Load a bot file and its NPZ file, if any.
+
+        Raises ``ValueError`` starting with ``path`` for any problem, as
+        described in ``loads``.
+        """
+        path = Path(path)
+        try:
+            toml_bytes = _read(path, 'bot file')
+            try:
+                toml = toml_bytes.decode()
+            except UnicodeDecodeError as error:
+                raise ValueError(f'invalid TOML: {error}') from error
+            arrays_name = _parse(toml).get('arrays')
+            arrays = None
+            if arrays_name is not None:
+                arrays_path = path.parent / arrays_name
+                arrays = _read(arrays_path, f'arrays file {arrays_path}')
+            return cls.loads(toml, arrays, source=str(path))
+        except ValueError as error:
+            raise ValueError(f'{path}: {error}') from error
+
+    @classmethod
+    def loads(
+        cls, toml: str, arrays: bytes | None = None, *, source: str | None = None
+    ) -> BotSpec:
+        """Build a spec from bot file TOML and, if it has any, its NPZ bytes.
+
+        Raises ``ValueError`` if a key, kind, parameter or array is missing,
+        unknown or of the wrong type, or the bot rejects its parameters.
+        """
+        data = _parse(toml)
+        try:
+            bot_type = kinds.bot_type(data['kind'])
+        except KeyError:
+            raise ValueError(
+                f'unknown kind {data["kind"]!r}; choose from {", ".join(kinds.kinds())}'
+            ) from None
+        declared = kinds.parameters(bot_type)
+        array_names = {
+            name for name, hint in declared.items() if kinds.is_array_type(hint)
+        }
+        values = _decode_params(data.get('params', {}), declared, array_names)
+        if 'arrays' in data:
+            if arrays is None:
+                raise ValueError('missing arrays data')
+            values |= _decode_arrays(arrays, array_names)
+        elif array_names:
+            raise ValueError(
+                f'missing arrays file for {", ".join(sorted(array_names))}'
+            )
+        elif arrays is not None:
+            raise ValueError('unexpected arrays data')
+
+        spec = cls(
+            name=data['name'],
+            bot_type=bot_type,
+            params={name: values[name] for name in declared},
+            source=source,
+            sha256=hashlib.sha256(toml.encode() + (arrays or b'')).hexdigest(),
+        )
+        try:
+            spec(None)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f'invalid parameters: {error}') from error
+        return spec
+
+    def dump(self, path: str | Path) -> None:
+        """Write a bot file to ``path``, a ``.toml`` file.
+
+        Array parameters go to an NPZ file beside it with the same stem.
+        Nothing is written if ``dumps`` raises.
+        """
+        path = Path(path)
+        if path.suffix != '.toml':
+            raise ValueError(f'bot file {path} must end in .toml')
+        arrays_path = path.with_suffix('.npz')
+        toml, arrays = self.dumps(arrays_name=arrays_path.name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Bytes, not text, so the file hashes as the TOML that dumps checked.
+        path.write_bytes(toml.encode())
+        if arrays is not None:
+            arrays_path.write_bytes(arrays)
+
+    def dumps(self, *, arrays_name: str = 'arrays.npz') -> tuple[str, bytes | None]:
+        """Return bot file TOML and, with array parameters, NPZ bytes.
+
+        The TOML refers to the NPZ file as ``arrays_name`` and records the
+        current git commit. Raises ``ValueError`` if ``bot_type`` is not
+        registered, or the result would not load back with ``loads``.
+        """
+        kind = kinds.kind_of(self.bot_type)
+        if kind is None:
+            raise ValueError(
+                f'{self.bot_type.__name__} is not a registered bot kind; '
+                'register it first'
+            )
+        declared = kinds.parameters(self.bot_type)
+        _check_names('parameters', self.params.keys(), declared.keys())
+        data: dict[str, object] = {
+            'kind': kind,
+            'name': self.name,
+            'commit': git_commit(),
+        }
+        params: dict[str, object] = {}
+        arrays: dict[str, np.ndarray] = {}
+        for name, hint in declared.items():
+            if kinds.is_array_type(hint):
+                arrays[name] = np.asarray(self.params[name])
+            else:
+                params[name] = _encode(self.params[name])
+        if arrays:
+            data['arrays'] = arrays_name
+        if params:
+            data['params'] = params
+        toml = tomli_w.dumps(data)
+        npz = None
+        if arrays:
+            with io.BytesIO() as buffer:
+                np.savez(buffer, allow_pickle=False, **arrays)
+                npz = buffer.getvalue()
+        # Loading back applies every check, including the bot's own.
+        type(self).loads(toml, npz)
+        return toml, npz
 
 
-def load_bot(path: str | Path) -> LoadedBot:
-    """Load a bot file, checking every parameter against the bot's declaration.
-
-    Raises ``ValueError`` starting with the path for any problem, including a
-    missing file or parameter values the bot itself rejects.
-    """
-    path = Path(path)
+def _read(path: Path, description: str) -> bytes:
     try:
-        return _load(path)
-    except ValueError as error:
-        raise ValueError(f'{path}: {error}') from error
-
-
-def _load(path: Path) -> LoadedBot:
-    try:
-        toml_bytes = path.read_bytes()
+        return path.read_bytes()
     except OSError as error:
-        raise ValueError(f'cannot read bot file ({error.strerror})') from error
+        raise ValueError(f'cannot read {description} ({error.strerror})') from error
+
+
+def _parse(toml: str) -> dict[str, Any]:
+    """Parse bot file TOML, checking its top-level keys."""
     try:
-        data = tomllib.loads(toml_bytes.decode())
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        data = tomllib.loads(toml)
+    except tomllib.TOMLDecodeError as error:
         raise ValueError(f'invalid TOML: {error}') from error
-    if unknown := set(data) - _KEYS:
+    if unknown := data.keys() - _KEYS:
         raise ValueError(f'unknown keys: {", ".join(sorted(unknown))}')
     for key in _KEYS - {'params'}:
         if key in data and not isinstance(data[key], str):
             raise ValueError(f'{key} must be a string')
-    if 'kind' not in data:
-        raise ValueError('missing kind')
-    try:
-        bot_type = kinds.bot_type(data['kind'])
-    except KeyError:
-        raise ValueError(
-            f'unknown kind {data["kind"]!r}; choose from {", ".join(kinds.kinds())}'
-        ) from None
-    params = data.get('params', {})
-    if not isinstance(params, dict):
+    for key in ('kind', 'name'):
+        if key not in data:
+            raise ValueError(f'missing {key}')
+    if not data['name'].strip():
+        raise ValueError('name must not be blank')
+    if not isinstance(data.get('params', {}), dict):
         raise ValueError('params must be a table')  # noqa: TRY004 - bad file content
+    return data
 
-    declared = kinds.parameters(bot_type)
-    array_names = {name for name, hint in declared.items() if kinds.is_array_type(hint)}
-    expected = declared.keys() - array_names
-    if missing := expected - params.keys():
-        raise ValueError(f'missing parameters: {", ".join(sorted(missing))}')
-    if unknown := params.keys() - expected:
-        raise ValueError(f'unknown parameters: {", ".join(sorted(unknown))}')
-    values = {name: _from_toml(name, declared[name], params[name]) for name in params}
 
-    npz_bytes = b''
-    if array_names or 'arrays' in data:
-        if 'arrays' not in data:
-            raise ValueError(
-                f'missing arrays file for {", ".join(sorted(array_names))}'
-            )
-        npz_path = path.parent / data['arrays']
-        try:
-            npz_bytes = npz_path.read_bytes()
-        except OSError as error:
-            raise ValueError(
-                f'cannot read arrays file {npz_path} ({error.strerror})'
-            ) from error
-        values |= _load_arrays(npz_bytes, array_names)
+def _check_names(what: str, found: Collection[str], expected: Collection[str]) -> None:
+    if missing := set(expected) - set(found):
+        raise ValueError(f'missing {what}: {", ".join(sorted(missing))}')
+    if unknown := set(found) - set(expected):
+        raise ValueError(f'unknown {what}: {", ".join(sorted(unknown))}')
 
+
+def _decode_params(
+    params: Mapping[str, object], declared: Mapping[str, object], array_names: set[str]
+) -> dict[str, object]:
+    _check_names('parameters', params.keys(), declared.keys() - array_names)
+    return {
+        name: _decode(name, declared[name], value) for name, value in params.items()
+    }
+
+
+def _decode_arrays(npz: bytes, names: set[str]) -> dict[str, np.ndarray]:
     try:
-        bot = bot_type(**values)
-    except (TypeError, ValueError) as error:
-        raise ValueError(f'invalid parameters: {error}') from error
-    return LoadedBot(
-        source=str(path),
-        name=data.get('name', path.stem),
-        bot=bot,
-        sha256=hashlib.sha256(toml_bytes + npz_bytes).hexdigest(),
-    )
-
-
-def _load_arrays(npz_bytes: bytes, names: set[str]) -> dict[str, np.ndarray]:
-    try:
-        with np.load(io.BytesIO(npz_bytes), allow_pickle=False) as npz:
-            found = set(npz.files)
-            if missing := names - found:
-                raise ValueError(f'missing arrays: {", ".join(sorted(missing))}')
-            if unknown := found - names:
-                raise ValueError(f'unknown arrays: {", ".join(sorted(unknown))}')
-            return {name: npz[name] for name in names}
+        with np.load(io.BytesIO(npz), allow_pickle=False) as arrays:
+            _check_names('arrays', arrays.files, names)
+            return {name: arrays[name] for name in names}
     except (OSError, EOFError) as error:
         raise ValueError(f'invalid arrays file: {error}') from error
 
 
-def _from_toml(name: str, hint: object, value: object) -> object:
+def _decode(name: str, hint: object, value: object) -> object:
+    """A TOML value as the declared parameter type, or ``ValueError``."""
     item_type = kinds.tuple_item_type(hint)
     if item_type is not None:
         if not isinstance(value, list):
             raise ValueError(f'parameter {name!r} must be an array')
-        return tuple(_scalar(name, item_type, item) for item in value)
+        return tuple(_decode_scalar(name, item_type, item) for item in value)
     assert isinstance(hint, type)
-    return _scalar(name, hint, value)
+    return _decode_scalar(name, hint, value)
 
 
-def _scalar(name: str, expected: type, value: object) -> object:
+def _decode_scalar(name: str, expected: type, value: object) -> object:
     # bool is a subclass of int, so it is never accepted for numbers.
     if expected is float and type(value) is int:
         return float(value)
@@ -159,47 +268,8 @@ def _scalar(name: str, expected: type, value: object) -> object:
     return value
 
 
-def save_bot(bot: Bot, path: str | Path, *, name: str | None = None) -> None:
-    """Write ``bot``'s parameters to a TOML file at ``path``.
-
-    Array parameters go to ``path`` with an ``.npz`` suffix. The file records
-    the git commit and, if given, a display name. Raises ``ValueError`` if
-    ``bot``'s class is not registered.
-    """
-    path = Path(path)
-    kind = kinds.kind_of(type(bot))
-    if kind is None:
-        raise ValueError(
-            f'{type(bot).__name__} is not a registered bot kind; register it first'
-        )
-    data: dict[str, object] = {'kind': kind}
-    if name is not None:
-        data['name'] = name
-    data['commit'] = git_commit()
-    params: dict[str, object] = {}
-    arrays: dict[str, np.ndarray] = {}
-    values = parameter_values(bot)
-    for field, hint in kinds.parameters(type(bot)).items():
-        value = values[field]
-        if kinds.is_array_type(hint):
-            arrays[field] = np.asarray(value)
-        elif kinds.tuple_item_type(hint) is not None:
-            if not isinstance(value, tuple):
-                raise ValueError(f'parameter {field!r} must be a tuple')
-            params[field] = [_to_toml(item) for item in value]
-        else:
-            params[field] = _to_toml(value)
-    npz_path = path.with_suffix('.npz')
-    if arrays:
-        data['arrays'] = npz_path.name
-    if params:
-        data['params'] = params
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(tomli_w.dumps(data))
-    if arrays:
-        with npz_path.open('wb') as file:
-            np.savez(file, allow_pickle=False, **arrays)
-
-
-def _to_toml(value: object) -> object:
+def _encode(value: object) -> object:
+    """A parameter value as TOML; ``loads`` checks its type."""
+    if isinstance(value, tuple):
+        return [_encode(item) for item in value]
     return value.item() if isinstance(value, np.generic) else value

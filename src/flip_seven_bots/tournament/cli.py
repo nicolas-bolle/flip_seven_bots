@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from flip_seven_bots.bots.files import LoadedBot
+from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.bots.library import number_duplicates, resolve
 
 from .config import DEFAULT_K_HALF_LIFE
@@ -26,7 +26,7 @@ DEFAULT_GAMES = 1000
 BOT_HELP = 'a bot name or .toml path (list names with flip7 bots)'
 
 
-def named_bot(text: str) -> LoadedBot:
+def named_bot(text: str) -> BotSpec:
     """Load ``[NAME=]BOT``, where BOT is a bot name or a ``.toml`` path."""
     try:
         return resolve(text)
@@ -210,7 +210,7 @@ def _options(
         parser.error('--plots requires --output')
 
     try:
-        loaded: list[LoadedBot] = args.bots or [resolve(name) for name in DEFAULT_BOTS]
+        loaded: list[BotSpec] = args.bots or [resolve(name) for name in DEFAULT_BOTS]
     except ValueError as error:
         parser.error(str(error))
     if len(loaded) < 2:

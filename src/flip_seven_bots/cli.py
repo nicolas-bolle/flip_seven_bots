@@ -72,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         for name in names:
             origin = location(name) or 'preset'
             try:
-                kind = kinds.kind_of(type(resolve(name).bot))
+                kind = kinds.kind_of(resolve(name).bot_type)
             except ValueError as error:
                 print(f'{name}  {origin}  (invalid: {error})')
                 continue

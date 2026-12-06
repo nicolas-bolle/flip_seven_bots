@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 import pygame
 
-from flip_seven_bots.bots.files import LoadedBot
+from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.bots.library import number_duplicates, resolve
 from flip_seven_bots.tournament.config import TournamentOptions
 
@@ -35,7 +35,7 @@ class _BotSetting:
 
 
 def _initial_bot(name: str, bot: object) -> _BotSetting:
-    if not isinstance(bot, LoadedBot):
+    if not isinstance(bot, BotSpec) or bot.source is None:
         raise TypeError(f'bot {name!r} must be loaded by name or path for setup')
     return _BotSetting(name, bot.source)
 
