@@ -15,11 +15,10 @@ from .core import (
     play_tournament,
     run_tournament,
 )
+from .ratings import DEFAULT_K_HALF_LIFE
 
 if TYPE_CHECKING:
     from flip_seven_bots.bots.base import Bot, BotFactory
-
-DEFAULT_K_HALF_LIFE = 50.0
 
 
 @dataclass(frozen=True)

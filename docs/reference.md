@@ -481,7 +481,8 @@ tied scores draw. Two ratings are computed from these, on the same Elo scale:
   finite. `rating_low` and `rating_high` bound a confidence interval from a
   cluster-robust (sandwich) standard error. It treats each game as one
   independent unit, so the related pairwise results within a game aren't
-  counted as separate evidence. Intervals are empty with fewer than two games.
+  counted as separate evidence. `confidence` must be between 0 and 1, exclusive.
+  Intervals are empty with fewer than two games.
   Treat bots whose intervals overlap as indistinguishable.
 - **`elo`** is an online Elo rating updated after every game, shown in
   `result.games` and the tournament window's chart. Each player's change is

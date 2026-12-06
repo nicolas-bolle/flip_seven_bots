@@ -75,7 +75,7 @@ def draw_text(
 ) -> pygame.Rect:
     """Draw ``text`` with the ``anchor`` point of its rectangle at ``pos``.
 
-    Use ``anchor='topright'`` for numbers, so they stay put as digits change.
+    Use ``anchor='midtop'`` to center changing values on a fixed column.
     """
     surface = font.render(text, True, color)
     rect = surface.get_rect(**{anchor: pos})

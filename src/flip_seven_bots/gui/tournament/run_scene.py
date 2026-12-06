@@ -14,6 +14,7 @@ import pygame
 
 from flip_seven_bots.tournament import GameRecord, TournamentResult
 from flip_seven_bots.tournament.config import TournamentOptions
+from flip_seven_bots.tournament.ratings import DEFAULT_CONFIDENCE
 from flip_seven_bots.tournament.storage import save_results
 
 from ..common.theme import (
@@ -28,12 +29,12 @@ from ..common.theme import (
 )
 from ..common.widgets import draw_button, draw_text
 
-PROGRESS_BAR = pygame.Rect(90, 130, 1100, 40)
-STANDINGS = pygame.Rect(90, 230, 560, 520)
-CHART = pygame.Rect(680, 230, 510, 520)
-STOP_BUTTON = pygame.Rect(90, 790, 200, 56)
-SAVE_BUTTON = pygame.Rect(90, 790, 220, 56)
-NEW_BUTTON = pygame.Rect(330, 790, 240, 56)
+PROGRESS_BAR = pygame.Rect(48, 130, 1184, 40)
+STANDINGS = pygame.Rect(PROGRESS_BAR.x, 230, 624, 520)
+CHART = pygame.Rect(PROGRESS_BAR.right - 530, 230, 530, 520)
+STOP_BUTTON = pygame.Rect(PROGRESS_BAR.x, 790, 200, 56)
+SAVE_BUTTON = pygame.Rect(PROGRESS_BAR.x, STOP_BUTTON.y, 220, 56)
+NEW_BUTTON = pygame.Rect(SAVE_BUTTON.right + 20, SAVE_BUTTON.y, 240, 56)
 DEFAULT_SAVE_DIR = Path('tournament_results')
 LINE_COLORS = (
     (233, 196, 106),
@@ -99,11 +100,15 @@ class TournamentScene:
         self._started = time.monotonic()
         self._elapsed = 0.0
         self._last_game_elapsed = 0.0
-        self._slot_widths: dict[str, int] = {}
         self._title_font = pygame.font.Font(None, 52)
         self._heading_font = pygame.font.Font(None, 32)
         self._font = pygame.font.Font(None, 26)
         self._small_font = pygame.font.Font(None, 21)
+        digit_width = max(self._font.size(digit)[0] for digit in '0123456789')
+        self._slot_widths = {
+            'played': len(str(options.games)) * digit_width,
+            'percent': 3 * digit_width + self._font.size('%')[0],
+        }
         games = options.start()
         self._worker = threading.Thread(target=self._play, args=(games,), daemon=True)
         self._worker.start()
@@ -186,8 +191,14 @@ class TournamentScene:
     ) -> None:
         """Draw progress, standings, the rating chart, and the available buttons."""
         screen.fill(BACKGROUND)
-        draw_text(screen, self._title_font, 'TOURNAMENT', (90, 45), ACCENT)
-        draw_text(screen, self._font, self.options.describe(), (420, 58), MUTED)
+        draw_text(screen, self._title_font, 'TOURNAMENT', (PROGRESS_BAR.x, 45), ACCENT)
+        draw_text(
+            screen,
+            self._font,
+            self.options.describe(),
+            (PROGRESS_BAR.x + 330, 58),
+            MUTED,
+        )
         self._draw_progress(screen)
         self._draw_standings(screen)
         self._draw_chart(screen)
@@ -205,10 +216,17 @@ class TournamentScene:
                 screen,
                 self._small_font,
                 f'Saved to {self.saved[0].parent}',
-                (600, 810),
+                (NEW_BUTTON.right + 30, 810),
                 MUTED,
             )
-        draw_text(screen, self._small_font, 'Esc quits.', (1110, 810), MUTED)
+        draw_text(
+            screen,
+            self._small_font,
+            'Esc quits.',
+            (PROGRESS_BAR.right, 810),
+            MUTED,
+            anchor='topright',
+        )
 
     def _draw_progress(self, screen: pygame.Surface) -> None:
         played, total = len(self.records), self.options.games
@@ -225,9 +243,8 @@ class TournamentScene:
         font = self._font
         label = (
             ('played', str(played)),
-            (None, f' / {total} games  ('),
+            (None, f' / {total} games   | '),
             ('percent', f'{played / total:.0%}'),
-            (None, ')'),
         )
         width = sum(self._slot_width(font, key, text) for key, text in label)
         self._draw_slots(
@@ -280,7 +297,7 @@ class TournamentScene:
         )
 
     def _slot_width(self, font: pygame.font.Font, key: str | None, text: str) -> int:
-        """Width of ``text``, or of the widest text shown so far in slot ``key``."""
+        """Width of ``text``, keeping any space already reserved for its slot."""
         width = font.size(text)[0]
         if key is not None:
             width = self._slot_widths[key] = max(self._slot_widths.get(key, 0), width)
@@ -294,9 +311,9 @@ class TournamentScene:
         pos: tuple[int, int],
         color: tuple[int, int, int],
     ) -> None:
-        """Draw text pieces in a row, right-aligning each keyed piece in its slot.
+        """Draw text pieces in a row, centering each keyed piece in its slot.
 
-        Slots only grow, so later pieces don't shift as numbers change width.
+        Unbounded slots only grow, so shorter numbers don't shift later pieces.
         """
         x, y = pos
         for key, text in parts:
@@ -304,7 +321,9 @@ class TournamentScene:
             if key is None:
                 draw_text(screen, font, text, (x, y), color)
             else:
-                draw_text(screen, font, text, (x + width, y), color, anchor='topright')
+                draw_text(
+                    screen, font, text, (x + width // 2, y), color, anchor='midtop'
+                )
             x += width
 
     def _draw_standings(self, screen: pygame.Surface) -> None:
@@ -313,23 +332,25 @@ class TournamentScene:
         summary = self.result.summary if self.result is not None else None
         title = 'Final standings' if summary is not None else 'Standings (live Elo)'
         draw_text(screen, self._heading_font, title, (x, y))
-        rating_label = 'RATING (95%)' if summary is not None else 'ELO'
-        # Numbers are right-aligned to these edges so digits stay in place.
-        columns = (
-            ('BOT', 18, 'topleft'),
-            (rating_label, 265, 'topright'),
-            ('GAMES', 330, 'topright'),
-            ('WINS', 440, 'topright'),
-            ('AVG PLACE', 528, 'topright'),
+        rating_label = (
+            f'RATING ({DEFAULT_CONFIDENCE:.0%})' if summary is not None else 'ELO'
         )
-        for label, offset, anchor in columns:
+        columns = (
+            (rating_label, 246),
+            ('GAMES', 351),
+            ('WINS', 423),
+            ('WIN %', 491),
+            ('AVG PLACE', 567),
+        )
+        draw_text(screen, self._small_font, 'BOT', (x + 18, y + 44), MUTED)
+        for label, offset in columns:
             draw_text(
                 screen,
                 self._small_font,
                 label,
-                (x + offset, y + 44),
+                (STANDINGS.x + offset, y + 44),
                 MUTED,
-                anchor=anchor,
+                anchor='midtop',
             )
         if summary is not None:
             ranked = [self._standings[name] for name in summary.index]
@@ -342,10 +363,10 @@ class TournamentScene:
                 pygame.draw.rect(screen, PANEL_ALT, stripe, border_radius=6)
             pygame.draw.rect(screen, standing.color, (x, row_y + 3, 10, 14))
             draw_text(
-                screen, self._font, self._fit(standing.name, 165), (x + 18, row_y)
+                screen, self._font, self._fit(standing.name, 150), (x + 18, row_y)
             )
             win_rate = (
-                f'({standing.wins / standing.games:.0%})' if standing.games else ''
+                f'{standing.wins / standing.games:.1%}' if standing.games else '-'
             )
             average = (
                 f'{standing.place_total / standing.games:.2f}'
@@ -353,20 +374,20 @@ class TournamentScene:
                 else '-'
             )
             cells = (
-                (self._rating_text(standing, summary), 265),
-                (str(standing.games), 330),
-                (str(standing.wins), 380),
-                (win_rate, 440),
-                (average, 528),
+                self._rating_text(standing, summary),
+                str(standing.games),
+                str(standing.wins),
+                win_rate,
+                average,
             )
-            for text, offset in cells:
+            for (_, offset), text in zip(columns, cells, strict=True):
                 draw_text(
                     screen,
                     self._font,
                     text,
-                    (x + offset, row_y),
+                    (STANDINGS.x + offset, row_y),
                     TEXT,
-                    anchor='topright',
+                    anchor='midtop',
                 )
 
     @staticmethod
@@ -421,7 +442,7 @@ class TournamentScene:
             draw_text(
                 screen,
                 self._small_font,
-                'Dashed: fitted rating   |   Bars: 95% confidence interval',
+                f'Dashed: fitted rating   |   Bars: {DEFAULT_CONFIDENCE:.0%} confidence interval',
                 (CHART.x + 18, CHART.y + 43),
                 MUTED,
             )
@@ -443,18 +464,25 @@ class TournamentScene:
                 screen,
                 self._small_font,
                 f'{rating:.0f}',
-                (plot.x - 8, y - 7),
+                (CHART.x + 26, y - 7),
                 MUTED,
-                anchor='topright',
+                anchor='midtop',
             )
-        draw_text(screen, self._small_font, '0', (plot.x - 4, plot.bottom + 10), MUTED)
+        draw_text(
+            screen,
+            self._small_font,
+            '0',
+            (plot.x, plot.bottom + 10),
+            MUTED,
+            anchor='midtop',
+        )
         draw_text(
             screen,
             self._small_font,
             str(games),
             (plot.right, plot.bottom + 10),
             MUTED,
-            anchor='topright',
+            anchor='midtop',
         )
         pygame.draw.line(screen, BUTTON, plot.bottomleft, plot.bottomright)
 

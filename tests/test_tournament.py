@@ -47,6 +47,11 @@ def test_two_player_elo_is_standard_elo() -> None:
     assert (favourite, underdog) == pytest.approx((1880, 1520))
 
 
+def test_elo_handles_extreme_rating_gaps_in_both_seat_orders() -> None:
+    assert elo_update([0.0, 150_000.0], [1, 2]) == [32.0, 149_968.0]
+    assert elo_update([150_000.0, 0.0], [2, 1]) == [149_968.0, 32.0]
+
+
 def test_multiplayer_elo_rewards_places_and_conserves_rating() -> None:
     ratings = elo_update([1500, 1500, 1500, 1500], [2, 1, 4, 2])
     assert sum(ratings) == pytest.approx(6000)
@@ -295,6 +300,24 @@ def test_ratings_cannot_be_shifted_by_game_order() -> None:
     np.testing.assert_allclose(results.fit()[0], reversed_results.fit()[0])
 
 
+@pytest.mark.parametrize(
+    ('players', 'places', 'error'),
+    [
+        (['a', 'b', 'c'], [1, 2], ValueError),
+        (['a', 'b', 'unknown'], [1, 2, 3], KeyError),
+        (['a', 'b', 'a'], [1, 2, 3], ValueError),
+    ],
+)
+def test_rejected_pairwise_game_leaves_no_partial_result(
+    players: list[str], places: list[int], error: type[Exception]
+) -> None:
+    results = PairwiseResults(['a', 'b', 'c'])
+    with pytest.raises(error):
+        results.add(1, players, places)
+    assert results.unit_count == 0
+    assert not results.wins().any()
+
+
 def two_player_results(
     games: int, a_wins: int, copies: int = 1, *, shared: bool
 ) -> PairwiseResults:
@@ -315,6 +338,20 @@ def test_rating_interval_matches_the_closed_form_for_two_players() -> None:
     error = ELO_SCALE * np.sqrt(40 / 39 / (40 * 0.75 * 0.25)) / 2
     np.testing.assert_allclose(high - rating, 1.96 * error, rtol=1e-3)
     np.testing.assert_allclose(rating - low, 1.96 * error, rtol=1e-3)
+
+
+@pytest.mark.parametrize('confidence', [-0.5, 0.0, 1.0, float('nan')])
+def test_rating_interval_rejects_invalid_confidence(confidence: float) -> None:
+    with pytest.raises(ValueError, match='confidence must be between 0 and 1'):
+        two_player_results(2, 1, shared=True).fit(confidence=confidence)
+
+
+def test_rating_interval_accepts_confidence_just_below_one() -> None:
+    rating, low, high = two_player_results(40, 30, shared=True).fit(
+        confidence=float(np.nextafter(1.0, 0.0))
+    )
+    assert np.isfinite([low, high]).all()
+    assert (low < rating).all() and (rating < high).all()
 
 
 def test_rating_interval_counts_each_unit_once() -> None:

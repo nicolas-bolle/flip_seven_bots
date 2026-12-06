@@ -2,19 +2,35 @@
 
 from collections.abc import Sequence
 from itertools import combinations
+from math import exp, log
 from statistics import NormalDist
 
 import numpy as np
 
-ELO_SCALE = 400 / np.log(10)
+DEFAULT_K_FACTOR = 32.0
+DEFAULT_K_HALF_LIFE = 50.0
+DEFAULT_INITIAL_RATING = 1500.0
+DEFAULT_CONFIDENCE = 0.95
+DEFAULT_BRADLEY_TERRY_PRIOR = 0.5
+
+ELO_SCALE = 400 / log(10)
 """Elo points per unit of natural-log strength: a 400-point gap means 10:1 odds."""
+
+
+def _pairwise_score(place: int, other: int) -> float:
+    return 1.0 if place < other else 0.5 if place == other else 0.0
+
+
+def _validate_confidence(confidence: float) -> None:
+    if not 0 < confidence < 1:
+        raise ValueError('confidence must be between 0 and 1 (exclusive)')
 
 
 def elo_update(
     ratings: Sequence[float],
     places: Sequence[int],
     *,
-    k_factor: float | Sequence[float] = 32.0,
+    k_factor: float | Sequence[float] = DEFAULT_K_FACTOR,
 ) -> list[float]:
     """Return new ratings after one game, treating it as every pairwise match.
 
@@ -37,10 +53,10 @@ def elo_update(
         raise ValueError('give one K-factor per player')
     deltas = [0.0] * len(ratings)
     for i, j in combinations(range(len(ratings)), 2):
-        expected = 1 / (1 + 10 ** ((ratings[j] - ratings[i]) / 400))
-        actual = (
-            1.0 if places[i] < places[j] else 0.5 if places[i] == places[j] else 0.0
-        )
+        gap = (ratings[i] - ratings[j]) / ELO_SCALE
+        odds = exp(-abs(gap))
+        expected = (1.0 if gap >= 0 else odds) / (1 + odds)
+        actual = _pairwise_score(places[i], places[j])
         deltas[i] += actual - expected
         deltas[j] -= actual - expected
     return [
@@ -52,7 +68,7 @@ def elo_update(
 def fit_bradley_terry(
     wins: np.ndarray,
     *,
-    prior: float = 0.5,
+    prior: float = DEFAULT_BRADLEY_TERRY_PRIOR,
     tolerance: float = 1e-10,
     max_iterations: int = 100,
 ) -> np.ndarray:
@@ -124,14 +140,19 @@ class PairwiseResults:
         return len(self._unit_ids)
 
     def add(self, unit: object, players: Sequence[str], places: Sequence[int]) -> None:
-        """Record every pair in one game; games with the same ``unit`` are grouped."""
+        """Record every pair in one game; games with the same ``unit`` are grouped.
+
+        Each seated player must be registered, appear once and have one place.
+        """
+        if len(players) != len(places):
+            raise ValueError('players and places must have the same length')
+        indices = [self._index[name] for name in players]
+        if len(set(indices)) != len(indices):
+            raise ValueError('a player cannot appear twice in the same game')
         unit_index = self._unit_ids.setdefault(unit, len(self._unit_ids))
         size = len(self.players)
-        for i, j in combinations(range(len(players)), 2):
-            a, b = self._index[players[i]], self._index[players[j]]
-            score = (
-                1.0 if places[i] < places[j] else 0.5 if places[i] == places[j] else 0.0
-            )
+        for (a, place), (b, other) in combinations(zip(indices, places), 2):
+            score = _pairwise_score(place, other)
             self._cells += [a * size + b, b * size + a]
             self._scores += [score, 1 - score]
             self._units += [unit_index, unit_index]
@@ -147,14 +168,18 @@ class PairwiseResults:
         return flat.reshape(size, size)
 
     def fit(
-        self, *, confidence: float = 0.95, prior: float = 0.5
+        self,
+        *,
+        confidence: float = DEFAULT_CONFIDENCE,
+        prior: float = DEFAULT_BRADLEY_TERRY_PRIOR,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return Bradley-Terry ratings (mean zero) with lower and upper interval bounds.
 
         Intervals use a cluster-robust (sandwich) standard error, which allows
         for correlated results within a unit, and a normal approximation. They
-        are ``NaN`` with fewer than two units.
+        are ``NaN`` with fewer than two units. ``confidence`` must be in (0, 1).
         """
+        _validate_confidence(confidence)
         wins = self.wins()
         rating = fit_bradley_terry(wins, prior=prior)
         units = self.unit_count
@@ -174,5 +199,6 @@ class PairwiseResults:
         np.add.at(unit_gradients, (unit_index, columns), -slopes)
         meat = unit_gradients.T @ unit_gradients * units / (units - 1)
         error = ELO_SCALE * np.sqrt(np.diag(bread @ meat @ bread))
-        margin = NormalDist().inv_cdf((1 + confidence) / 2) * error
+        # Use the lower tail so a confidence just below one doesn't round up.
+        margin = -NormalDist().inv_cdf((1 - confidence) / 2) * error
         return rating, rating - margin, rating + margin
