@@ -16,9 +16,14 @@ import pandas as pd
 from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.bots.library import number_duplicates, resolve
 
-from .config import DEFAULT_K_HALF_LIFE
 from .config import TournamentOptions as TournamentOptions  # noqa: PLC0414
 from .core import DEFAULT_JOBS, MAX_PLAYERS, max_table_size
+from .ratings import (
+    DEFAULT_CONFIDENCE,
+    DEFAULT_INITIAL_RATING,
+    DEFAULT_K_FACTOR,
+    DEFAULT_K_HALF_LIFE,
+)
 from .storage import save_results as save_results  # noqa: PLC0414
 
 DEFAULT_BOTS = ('threshold-20', 'threshold-30', 'expected', 'ev-bonus')
@@ -168,7 +173,7 @@ def _parser(*, launch: bool) -> argparse.ArgumentParser:
     parser.add_argument(
         '--k-factor',
         type=_positive_float,
-        default=32.0,
+        default=DEFAULT_K_FACTOR,
         metavar='K',
         help='starting Elo K-factor (default: %(default)s)',
     )
@@ -186,7 +191,7 @@ def _parser(*, launch: bool) -> argparse.ArgumentParser:
     parser.add_argument(
         '--initial-rating',
         type=float,
-        default=1500.0,
+        default=DEFAULT_INITIAL_RATING,
         metavar='R',
         help='starting Elo rating (default: %(default)s)',
     )
@@ -242,7 +247,7 @@ def format_summary(summary: pd.DataFrame) -> str:
     table = summary.drop(columns=['rating_low', 'rating_high'])
     table.insert(
         list(table.columns).index('rating') + 1,
-        '95% interval',
+        f'{DEFAULT_CONFIDENCE:.0%} interval',
         [
             '-' if pd.isna(low) else f'{low:.0f}-{high:.0f}'
             for low, high in zip(summary['rating_low'], summary['rating_high'])

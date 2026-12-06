@@ -21,7 +21,15 @@ from flip_seven_bots.game import MAX_PLAYERS, Rules
 from flip_seven_bots.simulation import play_game
 
 from . import plots
-from .ratings import PairwiseResults, elo_update
+from .ratings import (
+    DEFAULT_CONFIDENCE,
+    DEFAULT_INITIAL_RATING,
+    DEFAULT_K_FACTOR,
+    DEFAULT_K_HALF_LIFE,
+    PairwiseResults,
+    _validate_confidence,
+    elo_update,
+)
 
 if TYPE_CHECKING:
     from flip_seven_bots.bots.base import BotFactory
@@ -109,7 +117,7 @@ class TournamentResult:
         players: Sequence[str],
         *,
         initial_rating: float,
-        confidence: float = 0.95,
+        confidence: float = DEFAULT_CONFIDENCE,
     ) -> TournamentResult:
         """Build the tables from game records; ``players`` lists every bot, played or not.
 
@@ -151,7 +159,8 @@ class TournamentResult:
         for record in records:
             elo.update(zip(record.players, record.elo))
 
-        active = [name for name in players if name in set(played['player'])]
+        appeared = set(played['player'])
+        active = [name for name in players if name in appeared]
         results = PairwiseResults(active)
         for record in records:
             results.add(record.game, record.players, record.places)
@@ -182,9 +191,9 @@ def play_tournament(
     players_per_game: int | None = None,
     rules: Rules | None = None,
     random_state: int | None = None,
-    k_factor: float = 32.0,
-    k_half_life: float | None = 50.0,
-    initial_rating: float = 1500.0,
+    k_factor: float = DEFAULT_K_FACTOR,
+    k_half_life: float | None = DEFAULT_K_HALF_LIFE,
+    initial_rating: float = DEFAULT_INITIAL_RATING,
     jobs: int = DEFAULT_JOBS,
 ) -> Generator[GameRecord]:
     """Validate the settings, then return an iterator of games in scheduled order.
@@ -282,10 +291,10 @@ def run_tournament(
     players_per_game: int | None = None,
     rules: Rules | None = None,
     random_state: int | None = None,
-    k_factor: float = 32.0,
-    k_half_life: float | None = 50.0,
-    initial_rating: float = 1500.0,
-    confidence: float = 0.95,
+    k_factor: float = DEFAULT_K_FACTOR,
+    k_half_life: float | None = DEFAULT_K_HALF_LIFE,
+    initial_rating: float = DEFAULT_INITIAL_RATING,
+    confidence: float = DEFAULT_CONFIDENCE,
     progress: bool = True,
     jobs: int = DEFAULT_JOBS,
 ) -> TournamentResult:
@@ -307,6 +316,7 @@ def run_tournament(
     ``n`` games, where ``h`` is ``k_half_life``, or a constant ``k_factor`` if
     ``k_half_life`` is ``None``. ``progress`` shows a progress bar.
     """
+    _validate_confidence(confidence)
     records = play_tournament(
         bots,
         games=games,

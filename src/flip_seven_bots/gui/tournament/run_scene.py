@@ -14,6 +14,7 @@ import pygame
 
 from flip_seven_bots.tournament import GameRecord, TournamentResult
 from flip_seven_bots.tournament.config import TournamentOptions
+from flip_seven_bots.tournament.ratings import DEFAULT_CONFIDENCE
 from flip_seven_bots.tournament.storage import save_results
 
 from ..common.theme import (
@@ -331,7 +332,9 @@ class TournamentScene:
         summary = self.result.summary if self.result is not None else None
         title = 'Final standings' if summary is not None else 'Standings (live Elo)'
         draw_text(screen, self._heading_font, title, (x, y))
-        rating_label = 'RATING (95%)' if summary is not None else 'ELO'
+        rating_label = (
+            f'RATING ({DEFAULT_CONFIDENCE:.0%})' if summary is not None else 'ELO'
+        )
         columns = (
             (rating_label, 246),
             ('GAMES', 351),
@@ -439,7 +442,7 @@ class TournamentScene:
             draw_text(
                 screen,
                 self._small_font,
-                'Dashed: fitted rating   |   Bars: 95% confidence interval',
+                f'Dashed: fitted rating   |   Bars: {DEFAULT_CONFIDENCE:.0%} confidence interval',
                 (CHART.x + 18, CHART.y + 43),
                 MUTED,
             )
