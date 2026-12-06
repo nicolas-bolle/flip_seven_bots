@@ -8,16 +8,14 @@ import pandas as pd
 import pytest
 
 from flip_seven_bots.bots import (
+    BotSpec,
     EVWithBonus,
     ExpectedValueBot,
-    LoadedBot,
     RandomBot,
     ThresholdBot,
     available,
     kinds,
-    load_bot,
     resolve,
-    save_bot,
 )
 from flip_seven_bots.bots.library import PRESETS
 from flip_seven_bots.game import Bot, GameView, Move
@@ -56,28 +54,31 @@ def write(path: Path, text: str) -> Path:
 
 def test_saved_scalar_bot_loads_back_with_its_parameters(tmp_path: Path) -> None:
     path = tmp_path / 'nested' / 't27.toml'
-    save_bot(ThresholdBot(threshold=np.int64(27)), path, name='Threshold 27')  # pyright: ignore[reportArgumentType]
+    bot = ThresholdBot(threshold=np.int64(27))  # pyright: ignore[reportArgumentType]
+    BotSpec.from_bot(bot, name='Threshold 27').dump(path)
     assert 'commit = ' in path.read_text()
     assert not path.with_suffix('.npz').exists()
 
-    loaded = load_bot(path)
+    loaded = BotSpec.load(path)
     assert loaded.name == 'Threshold 27' and loaded.source == str(path)
-    assert isinstance(loaded.bot, ThresholdBot) and loaded.bot.threshold == 27
-    assert type(loaded.bot.threshold) is int
+    assert loaded.bot_type is ThresholdBot and loaded.params['threshold'] == 27
+    assert type(loaded.params['threshold']) is int
 
 
-def test_saved_array_bot_loads_back_with_dtype_and_default_name(
+def test_saved_array_bot_loads_back_with_dtype_and_name(
     tmp_path: Path, net_kind: None
 ) -> None:
     weights = np.arange(6, dtype=np.float32).reshape(2, 3)
     path = tmp_path / 'net.toml'
-    save_bot(NetBot(scale=2, layers=(2, 3), weights=weights), path)
+    BotSpec.from_bot(NetBot(scale=2, layers=(2, 3), weights=weights), name='Net').dump(
+        path
+    )
     assert 'arrays = "net.npz"' in path.read_text()
 
-    loaded = load_bot(path)
-    assert loaded.name == 'net'
+    loaded = BotSpec.load(path)
+    assert loaded.name == 'Net'
     bot = loaded(7)
-    assert isinstance(bot, NetBot) and bot is not loaded.bot
+    assert isinstance(bot, NetBot)
     assert bot.scale == 2.0 and type(bot.scale) is float
     assert bot.layers == (2, 3)
     assert bot.weights.dtype == np.float32
@@ -86,42 +87,116 @@ def test_saved_array_bot_loads_back_with_dtype_and_default_name(
 
 def test_loaded_bot_survives_pickling(tmp_path: Path, net_kind: None) -> None:
     path = tmp_path / 'net.toml'
-    save_bot(NetBot(scale=1.5, layers=(2,), weights=np.ones(2)), path)
-    loaded = loads(dumps(load_bot(path)))
-    assert isinstance(loaded, LoadedBot)
+    BotSpec.from_bot(
+        NetBot(scale=1.5, layers=(2,), weights=np.ones(2)), name='Net'
+    ).dump(path)
+    loaded = loads(dumps(BotSpec.load(path)))
+    assert isinstance(loaded, BotSpec)
     bot = loaded(1)
     assert isinstance(bot, NetBot) and bot.weights.tolist() == [1, 1]
 
 
 def test_hash_covers_both_files(tmp_path: Path, net_kind: None) -> None:
     path = tmp_path / 'net.toml'
-    save_bot(NetBot(scale=1.0, layers=(2,), weights=np.ones(2)), path)
-    first = load_bot(path).sha256
-    assert load_bot(path).sha256 == first
-    save_bot(NetBot(scale=1.0, layers=(2,), weights=np.zeros(2)), path)
-    assert load_bot(path).sha256 != first
+    BotSpec.from_bot(
+        NetBot(scale=1.0, layers=(2,), weights=np.ones(2)), name='Net'
+    ).dump(path)
+    first = BotSpec.load(path).sha256
+    assert BotSpec.load(path).sha256 == first
+    BotSpec.from_bot(
+        NetBot(scale=1.0, layers=(2,), weights=np.zeros(2)), name='Net'
+    ).dump(path)
+    assert BotSpec.load(path).sha256 != first
+
+
+def test_in_memory_serialization_round_trips_scalar_and_array_bots(
+    net_kind: None,
+) -> None:
+    scalar = BotSpec.from_bot(ThresholdBot(threshold=27), name='Threshold 27')
+    text, arrays = scalar.dumps()
+    assert arrays is None
+    restored = BotSpec.loads(text)
+    assert restored.source is None and restored.sha256 is not None
+    assert restored.name == scalar.name and restored.params == scalar.params
+
+    weights = np.arange(6, dtype=np.float32).reshape(2, 3)
+    original = BotSpec.from_bot(
+        NetBot(scale=1.5, layers=(2, 3), weights=weights), name='Net'
+    )
+    text, arrays = original.dumps(arrays_name='net.npz')
+    assert arrays is not None
+    assert tomllib.loads(text.decode())['arrays'] == 'net.npz'
+    restored = BotSpec.loads(text, arrays, source='memory')
+    assert restored.source == 'memory'
+    bot = restored(5)
+    assert isinstance(bot, NetBot)
+    np.testing.assert_array_equal(bot.weights, weights)
+    assert bot.weights.dtype == np.float32
+    with pytest.raises(ValueError, match='missing arrays data'):
+        BotSpec.loads(text)
+    with pytest.raises(ValueError, match='unexpected arrays data'):
+        BotSpec.loads(scalar.dumps()[0], arrays)
+
+
+def test_saving_checks_parameter_types_and_constructor_constraints(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / 'invalid.toml'
+    spec = BotSpec(name='Invalid', bot_type=ThresholdBot, params={'threshold': True})
+    with pytest.raises(ValueError, match='must be int, not bool'):
+        spec.dump(path)
+    assert not path.exists()
+    spec = BotSpec(name='Invalid', bot_type=ThresholdBot, params={'threshold': -1})
+    with pytest.raises(ValueError, match='must not be negative'):
+        spec.dump(path)
+    assert not path.exists()
+
+
+def test_dump_does_not_overwrite_toml_with_arrays(
+    tmp_path: Path, net_kind: None
+) -> None:
+    path = tmp_path / 'bot.npz'
+    spec = BotSpec.from_bot(
+        NetBot(scale=1.0, layers=(2,), weights=np.ones(2)), name='Net'
+    )
+    with pytest.raises(ValueError, match='different paths'):
+        spec.dump(path)
+    assert not path.exists()
 
 
 @pytest.mark.parametrize(
     ('text', 'message'),
     [
-        ('kind = "nope"', "unknown kind 'nope'"),
+        ('kind = "nope"\nname = "x"', "unknown kind 'nope'"),
         ('name = "x"', 'missing kind'),
+        ('kind = "random"', 'missing name'),
+        ('kind = "random"\nname = "  "', 'name must not be blank'),
         ('kind = "threshold"\nextra = 1', 'unknown keys: extra'),
-        ('kind = "threshold"', 'missing parameters: threshold'),
+        ('kind = "threshold"\nname = "x"', 'missing parameters: threshold'),
         (
-            'kind = "threshold"\n[params]\nthreshold = 3\nbonus = 1',
+            'kind = "threshold"\nname = "x"\n[params]\nthreshold = 3\nbonus = 1',
             'unknown parameters: bonus',
         ),
-        ('kind = "threshold"\n[params]\nthreshold = 3.5', 'must be int, not float'),
-        ('kind = "threshold"\n[params]\nthreshold = true', 'must be int, not bool'),
-        ('kind = "threshold"\n[params]\nthreshold = -1', 'must not be negative'),
-        ('kind = "random"\narrays = "x.npz"', 'cannot read arrays file'),
+        (
+            'kind = "threshold"\nname = "x"\n[params]\nthreshold = 3.5',
+            'must be int, not float',
+        ),
+        (
+            'kind = "threshold"\nname = "x"\n[params]\nthreshold = true',
+            'must be int, not bool',
+        ),
+        (
+            'kind = "threshold"\nname = "x"\n[params]\nthreshold = -1',
+            'must not be negative',
+        ),
+        ('kind = "random"\nname = "x"\narrays = "x.npz"', 'cannot read arrays file'),
         ('kind = ', 'invalid TOML'),
     ],
     ids=[
         'unknown-kind',
         'no-kind',
+        'no-name',
+        'blank-name',
         'unknown-key',
         'missing-parameter',
         'unknown-parameter',
@@ -137,7 +212,7 @@ def test_invalid_bot_files_are_rejected_with_their_path(
 ) -> None:
     path = write(tmp_path / 'bad.toml', text)
     with pytest.raises(ValueError, match=message) as error:
-        load_bot(path)
+        BotSpec.load(path)
     assert str(error.value).startswith(f'{path}: ')
 
 
@@ -162,11 +237,11 @@ def test_invalid_arrays_are_rejected(
     layer_list = ', '.join(repr(layer).replace("'", '"') for layer in layers)
     path = write(
         tmp_path / 'net.toml',
-        f'kind = "net"\narrays = "net.npz"\n[params]\nscale = 1\n'
+        f'kind = "net"\nname = "Net"\narrays = "net.npz"\n[params]\nscale = 1\n'
         f'layers = [{layer_list}]',
     )
     with pytest.raises(ValueError, match=message) as error:
-        load_bot(path)
+        BotSpec.load(path)
     assert str(error.value).startswith(f'{path}: ')
 
 
@@ -174,10 +249,11 @@ def test_array_parameters_require_an_arrays_file(
     tmp_path: Path, net_kind: None
 ) -> None:
     path = write(
-        tmp_path / 'net.toml', 'kind = "net"\n[params]\nscale = 1\nlayers = [2]'
+        tmp_path / 'net.toml',
+        'kind = "net"\nname = "Net"\n[params]\nscale = 1\nlayers = [2]',
     )
     with pytest.raises(ValueError, match='missing arrays file for weights'):
-        load_bot(path)
+        BotSpec.load(path)
 
 
 def test_registration_rejects_unsupported_bots(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +304,9 @@ def test_saving_an_unregistered_bot_fails(tmp_path: Path) -> None:
         pass
 
     with pytest.raises(ValueError, match='not a registered bot kind'):
-        save_bot(Unregistered(threshold=1), tmp_path / 'x.toml')
+        BotSpec.from_bot(Unregistered(threshold=1), name='Unregistered').dump(
+            tmp_path / 'x.toml'
+        )
 
 
 def test_presets_are_listed_in_order_and_match_the_bundled_files() -> None:
@@ -250,22 +328,28 @@ def test_resolve_finds_presets_user_bots_and_paths(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     assert available() == PRESETS
-    save_bot(ThresholdBot(threshold=27), tmp_path / 'bots' / 'zeta.toml', name='Z')
-    save_bot(ThresholdBot(threshold=12), tmp_path / 'bots' / 'alpha.toml')
-    save_bot(ThresholdBot(threshold=5), tmp_path / 'elsewhere' / 'x.toml')
+    BotSpec.from_bot(ThresholdBot(threshold=27), name='Z').dump(
+        tmp_path / 'bots' / 'zeta.toml'
+    )
+    BotSpec.from_bot(ThresholdBot(threshold=12), name='Alpha').dump(
+        tmp_path / 'bots' / 'alpha.toml'
+    )
+    BotSpec.from_bot(ThresholdBot(threshold=5), name='X').dump(
+        tmp_path / 'elsewhere' / 'x.toml'
+    )
     assert available() == (*PRESETS, 'alpha', 'zeta')
 
     preset = resolve('threshold-30')
     assert (preset.source, preset.name) == ('threshold-30', 'Threshold 30')
-    assert isinstance(preset.bot, ThresholdBot) and preset.bot.threshold == 30
+    assert preset.bot_type is ThresholdBot and preset.params['threshold'] == 30
 
     user = resolve('zeta')
     assert (user.source, user.name) == ('zeta', 'Z')
-    assert isinstance(user.bot, ThresholdBot) and user.bot.threshold == 27
+    assert user.bot_type is ThresholdBot and user.params['threshold'] == 27
 
     by_path = resolve(' mine = elsewhere/x.toml')
     assert (by_path.source, by_path.name) == ('elsewhere/x.toml', 'mine')
-    assert isinstance(by_path.bot, ThresholdBot) and by_path.bot.threshold == 5
+    assert by_path.bot_type is ThresholdBot and by_path.params['threshold'] == 5
 
 
 def test_resolve_rejects_unknown_blank_and_duplicate_names(
@@ -279,7 +363,9 @@ def test_resolve_rejects_unknown_blank_and_duplicate_names(
     with pytest.raises(ValueError, match='x.toml: cannot read'):
         resolve('x.toml')
 
-    save_bot(ThresholdBot(threshold=1), tmp_path / 'bots' / 'random.toml')
+    BotSpec.from_bot(ThresholdBot(threshold=1), name='Random').dump(
+        tmp_path / 'bots' / 'random.toml'
+    )
     with pytest.raises(
         ValueError, match=r"'random' is used by both.*bots/random\.toml"
     ):
@@ -295,7 +381,7 @@ def preset_params(name: str) -> dict[str, Any]:
 
 
 def test_tournament_from_bot_files_matches_one_from_instances() -> None:
-    def play(bots: dict[str, Bot | LoadedBot]) -> pd.DataFrame:
+    def play(bots: dict[str, Bot | BotSpec]) -> pd.DataFrame:
         return run_tournament(
             bots, games=4, random_state=9, progress=False, jobs=1
         ).games

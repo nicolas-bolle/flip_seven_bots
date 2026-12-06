@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from flip_seven_bots.bots import LoadedBot, RandomBot, ThresholdBot, resolve, save_bot
+from flip_seven_bots.bots import BotSpec, RandomBot, ThresholdBot, resolve
 from flip_seven_bots.game import VengeanceRules
 from flip_seven_bots.tournament import TournamentResult, play_tournament, run_tournament
 from flip_seven_bots.tournament.cli import (
@@ -59,8 +59,8 @@ def test_bots_take_optional_names_and_duplicates_are_numbered() -> None:
         'Random',
     ]
     careful = options.bots['careful']
-    assert isinstance(careful, LoadedBot) and careful.source == 'threshold-40'
-    assert isinstance(careful.bot, ThresholdBot) and careful.bot.threshold == 40
+    assert isinstance(careful, BotSpec) and careful.source == 'threshold-40'
+    assert careful.bot_type is ThresholdBot and careful.params['threshold'] == 40
     assert isinstance(options.rules, VengeanceRules) and options.rules.brutal
     assert (
         options.describe() == '4 bots, 7 games of 3 players, With a Vengeance (Brutal)'
@@ -193,8 +193,10 @@ def test_bots_command_lists_presets_and_user_bots(
     from flip_seven_bots.cli import main
 
     monkeypatch.chdir(tmp_path)
-    save_bot(ThresholdBot(threshold=27), tmp_path / 'bots' / 't27.toml')
-    (tmp_path / 'bots' / 'broken.toml').write_text('kind = "nope"')
+    BotSpec.from_bot(ThresholdBot(threshold=27), name='T27').dump(
+        tmp_path / 'bots' / 't27.toml'
+    )
+    (tmp_path / 'bots' / 'broken.toml').write_text('kind = "nope"\nname = "Broken"')
     main(['bots'])
     listing = capsys.readouterr().out.splitlines()
     assert listing[0] == 'random  random  preset'
@@ -203,7 +205,7 @@ def test_bots_command_lists_presets_and_user_bots(
     broken = Path('bots', 'broken.toml')
     assert listing[-2].startswith(f'broken  {broken}  (invalid: {broken}: unknown kind')
 
-    save_bot(RandomBot(), tmp_path / 'bots' / 'random.toml')
+    BotSpec.from_bot(RandomBot(), name='Random').dump(tmp_path / 'bots' / 'random.toml')
     with pytest.raises(SystemExit):
         main(['bots'])
     assert "'random' is used by both" in capsys.readouterr().err

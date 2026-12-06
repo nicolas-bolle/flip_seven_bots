@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from flip_seven_bots.bots.base import Bot, BotFactory
-from flip_seven_bots.bots.files import LoadedBot
+from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.provenance import git_commit
 
 from .config import TournamentOptions
@@ -12,7 +12,7 @@ from .core import TournamentResult
 
 
 def _describe(bot: Bot | BotFactory) -> dict[str, str]:
-    if isinstance(bot, LoadedBot):
+    if isinstance(bot, BotSpec) and bot.source is not None and bot.sha256 is not None:
         return {'source': bot.source, 'sha256': bot.sha256}
     if isinstance(bot, Bot):
         return {'bot': repr(bot)}

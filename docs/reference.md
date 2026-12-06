@@ -29,7 +29,7 @@ in the window. Run every command with `uv run`; each accepts `--help`. The
 | Package | Contents |
 | --- | --- |
 | `flip_seven_bots.game` | Headless rules engine: `Game`, `GameView`, `Rules`, `VengeanceRules`, the `Bot` interface, cards, moves, and decisions; `game.replay` rebuilds reported games |
-| `flip_seven_bots.bots` | The included bots, reusable `policies` and `rollouts`, bot `kinds`, and bot files (`save_bot`, `load_bot`, `resolve`); re-exports `Bot` |
+| `flip_seven_bots.bots` | The included bots, reusable `policies` and `rollouts`, bot `kinds`, and bot files (`BotSpec`, `resolve`); re-exports `Bot` |
 | `flip_seven_bots.simulation` | `play_game` and `run` for playing bots against each other |
 | `flip_seven_bots.tournament` | Tournaments, ratings, saved results, and tournament option parsing |
 | `flip_seven_bots.gui` | Pygame windows: `play`, `tournament`, and shared components in `common` |
@@ -458,8 +458,8 @@ progress bar shows the current leader; pass `progress=False` to hide it.
 
 The tournament creates a fresh bot for every game, with a random state drawn
 from the tournament's `random_state`. Pass bots that store each `__init__` argument as a same-named attribute
-as instances, which serve only as prototypes for `fresh`; bot files as a `LoadedBot` from `resolve` or
-`load_bot`; and other bots as factories taking a random state (see
+as instances, which serve only as prototypes for `fresh`; bot files as a `BotSpec` from `resolve` or
+`BotSpec.load`; and other bots as factories taking a random state (see
 [Write and test a bot](writing-bots.md#experiment-from-python)).
 
 `play_tournament` takes the same settings but returns an iterator yielding a
