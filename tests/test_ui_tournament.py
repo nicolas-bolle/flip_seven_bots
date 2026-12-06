@@ -21,6 +21,7 @@ from flip_seven_bots.gui.tournament import app, run_scene
 from flip_seven_bots.gui.tournament.run_scene import (
     CHART,
     NEW_BUTTON,
+    PROGRESS_BAR,
     SAVE_BUTTON,
     STANDINGS,
     STOP_BUTTON,
@@ -281,6 +282,86 @@ def test_tournament_runs_in_the_background_and_shows_results(tmp_path: Path) -> 
     assert games_csv.exists() and summary_csv.exists()
     click(scene, NEW_BUTTON)
     assert scene.restart
+
+
+def test_standings_center_live_and_final_values_under_their_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = TournamentScene(quick_options(random_state=3))
+    surface = pygame.Surface((1280, 900))
+    draw_text = Mock(wraps=run_scene.draw_text)
+    monkeypatch.setattr(run_scene, 'draw_text', draw_text)
+    try:
+        for rating_label in ('ELO', 'RATING (95%)'):
+            if rating_label != 'ELO':
+                wait_until(scene, lambda: scene.finished)
+            draw_text.reset_mock()
+            scene._draw_standings(surface)
+            headers = [rating_label, 'GAMES', 'WINS', 'WIN %', 'AVG PLACE']
+            header_calls = [
+                call for call in draw_text.call_args_list if call.args[2] in headers
+            ]
+            assert [call.args[2] for call in header_calls] == headers
+            centers = [call.args[3][0] for call in header_calls]
+            assert all(call.kwargs.get('anchor') == 'midtop' for call in header_calls)
+            if rating_label != 'ELO':
+                rating, games = header_calls[:2]
+                rating_right = (
+                    centers[0] + (rating.args[1].size(rating_label)[0] + 1) // 2
+                )
+                games_left = centers[1] - games.args[1].size('GAMES')[0] // 2
+                assert games_left - rating_right >= 20
+            for idx in range(2):
+                row_y = STANDINGS.y + 86 + idx * 43
+                cells = [
+                    call
+                    for call in draw_text.call_args_list
+                    if call.args[3][1] == row_y
+                ][1:]  # Skip the bot name.
+                assert [call.args[3][0] for call in cells] == centers
+                assert all(call.kwargs.get('anchor') == 'midtop' for call in cells)
+                _, games, wins, win_rate, _ = (call.args[2] for call in cells)
+                assert win_rate == (
+                    f'{100 * int(wins) / int(games):.1f}%' if int(games) else '-'
+                )
+    finally:
+        scene.close()
+
+
+def test_progress_numbers_stay_centered_as_they_gain_digits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = quick_options(random_state=3, games=100)
+    record = next(options.start())
+    monkeypatch.setattr(TournamentOptions, 'start', lambda _self: iter(()))
+    scene = TournamentScene(options)
+    surface = pygame.Surface((1280, 900))
+    draw_text = Mock(wraps=run_scene.draw_text)
+    monkeypatch.setattr(run_scene, 'draw_text', draw_text)
+    positions = []
+    for played in (0, 1, 8, 11, 88, 100):
+        scene.records[:] = [record] * played
+        draw_text.reset_mock()
+        scene._draw_progress(surface)
+        calls = [
+            call
+            for call in draw_text.call_args_list
+            if call.args[3][1] < PROGRESS_BAR.bottom
+        ]
+        assert [
+            call.args[2] for call in calls if call.kwargs.get('anchor') == 'midtop'
+        ] == [str(played), f'{played}%']
+        positions.append([call.args[3] for call in calls])
+        if played == options.games:
+            _, label, percent = calls
+            label_right = (
+                label.args[3][0] + label.args[1].size(label.args[2].rstrip())[0]
+            )
+            percent_left = (
+                percent.args[3][0] - percent.args[1].size(percent.args[2])[0] // 2
+            )
+            assert 4 <= percent_left - label_right <= 10
+    assert all(pos == positions[0] for pos in positions)
 
 
 def test_tournament_window_runs_with_parallel_workers() -> None:

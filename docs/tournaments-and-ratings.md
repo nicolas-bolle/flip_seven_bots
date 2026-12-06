@@ -17,6 +17,10 @@ setting.
 
 ## Read the results
 
+The tournament window shows live Elo and standings, with separate columns
+for wins and win percentage (shown to one decimal place). When the run
+finishes, the standings show the fitted rating and its 95% interval.
+
 The summary has one row per bot, ranked by `rating`:
 
 - `rating`, with its 95% interval: the main result. It considers all games at
