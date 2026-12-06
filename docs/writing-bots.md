@@ -97,11 +97,10 @@ code that saved it; edit either freely. Array parameters are saved to an
 only promised to work with the code that saved it; loading reports a clear
 error if a parameter is missing, unknown, or of the wrong type or shape.
 
-For in-memory serialization, `toml_bytes, npz_bytes = spec.dumps()` returns
-TOML and optional NPZ bytes; pass them to `BotSpec.loads(toml_bytes, npz_bytes)`.
-The optional `arrays_name` argument to `dumps` sets the filename recorded in
-the TOML. `load` and `dump` handle the corresponding files automatically.
-Both loading methods validate constructor constraints before returning.
+For in-memory serialization, `toml, npz = spec.dumps()` returns the TOML text
+and, for array parameters, NPZ bytes; `BotSpec.loads(toml, npz)` reads them
+back. `dump` and `load` do the same with files, and every way of saving or
+loading checks the parameters, including by constructing the bot.
 
 A name used both by a bundled preset (in `src/flip_seven_bots/bots/presets/`)
 and by a file in `bots/` is an error. To bundle a bot, add its file to

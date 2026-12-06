@@ -125,7 +125,7 @@ def test_in_memory_serialization_round_trips_scalar_and_array_bots(
     )
     text, arrays = original.dumps(arrays_name='net.npz')
     assert arrays is not None
-    assert tomllib.loads(text.decode())['arrays'] == 'net.npz'
+    assert tomllib.loads(text)['arrays'] == 'net.npz'
     restored = BotSpec.loads(text, arrays, source='memory')
     assert restored.source == 'memory'
     bot = restored(5)
@@ -152,14 +152,10 @@ def test_saving_checks_parameter_types_and_constructor_constraints(
     assert not path.exists()
 
 
-def test_dump_does_not_overwrite_toml_with_arrays(
-    tmp_path: Path, net_kind: None
-) -> None:
+def test_dump_requires_a_toml_path(tmp_path: Path) -> None:
     path = tmp_path / 'bot.npz'
-    spec = BotSpec.from_bot(
-        NetBot(scale=1.0, layers=(2,), weights=np.ones(2)), name='Net'
-    )
-    with pytest.raises(ValueError, match='different paths'):
+    spec = BotSpec.from_bot(ThresholdBot(threshold=1), name='T1')
+    with pytest.raises(ValueError, match=r'must end in \.toml'):
         spec.dump(path)
     assert not path.exists()
 
