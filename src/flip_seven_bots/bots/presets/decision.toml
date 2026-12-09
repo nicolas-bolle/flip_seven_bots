@@ -2,5 +2,5 @@ kind = "decision"
 name = "Decision"
 
 [params]
-losing_aggression = 0.0
-winning_conservativeness = 0.0
+losing_aggression = 4.0
+winning_conservativeness = 80.0
