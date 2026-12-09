@@ -9,6 +9,7 @@ import pytest
 
 from flip_seven_bots.bots import (
     BotSpec,
+    DecisionBot,
     EVWithBonus,
     ExpectedValueBot,
     RandomBot,
@@ -316,6 +317,7 @@ def test_presets_are_listed_in_order_and_match_the_bundled_files() -> None:
         'threshold-40': 'Threshold 40',
         'expected': 'Expected value',
         'ev-bonus': 'EV With Bonus',
+        'decision': 'Decision',
     }
 
 
@@ -392,6 +394,7 @@ def test_tournament_from_bot_files_matches_one_from_instances() -> None:
             'expected': ExpectedValueBot(),
             # Read the tunable values from the file rather than repeating them.
             'ev-bonus': EVWithBonus(**preset_params('ev-bonus')),
+            'decision': DecisionBot(**preset_params('decision')),
         }
     )
     pd.testing.assert_frame_equal(from_files, from_instances)

@@ -175,17 +175,30 @@ class PairwiseResults:
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return Bradley-Terry ratings (mean zero) with lower and upper interval bounds.
 
-        Intervals use a cluster-robust (sandwich) standard error, which allows
-        for correlated results within a unit, and a normal approximation. They
-        are ``NaN`` with fewer than two units. ``confidence`` must be in (0, 1).
+        Intervals use the diagonal of ``fit_with_covariance`` (see
+        ``rating_intervals``). They are ``NaN`` with fewer than two units.
+        ``confidence`` must be in (0, 1).
         """
         _validate_confidence(confidence)
+        rating, covariance = self.fit_with_covariance(prior=prior)
+        return rating, *rating_intervals(rating, covariance, confidence=confidence)
+
+    def fit_with_covariance(
+        self, *, prior: float = DEFAULT_BRADLEY_TERRY_PRIOR
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return Bradley-Terry ratings (mean zero) and their covariance matrix.
+
+        The covariance is on the Elo scale and cluster-robust (sandwich), which
+        allows for correlated results within a unit. Ratings are centred, so
+        they are usually negatively correlated; use ``rating_differences`` to
+        compare two players rather than combining their separate intervals.
+        It is all ``NaN`` with fewer than two units.
+        """
         wins = self.wins()
         rating = fit_bradley_terry(wins, prior=prior)
         units = self.unit_count
         if units < 2:
-            nan = np.full(len(self.players), np.nan)
-            return rating, nan, nan.copy()
+            return rating, np.full((len(self.players),) * 2, np.nan)
         strength = rating / ELO_SCALE
         _, _, information = _likelihood(strength, _with_prior(wins, prior))
         bread = np.linalg.pinv(information)
@@ -198,7 +211,46 @@ class PairwiseResults:
         np.add.at(unit_gradients, (unit_index, rows), slopes)
         np.add.at(unit_gradients, (unit_index, columns), -slopes)
         meat = unit_gradients.T @ unit_gradients * units / (units - 1)
-        error = ELO_SCALE * np.sqrt(np.diag(bread @ meat @ bread))
-        # Use the lower tail so a confidence just below one doesn't round up.
-        margin = -NormalDist().inv_cdf((1 - confidence) / 2) * error
-        return rating, rating - margin, rating + margin
+        return rating, ELO_SCALE**2 * bread @ meat @ bread
+
+
+def rating_intervals(
+    rating: np.ndarray,
+    covariance: np.ndarray,
+    *,
+    confidence: float = DEFAULT_CONFIDENCE,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return lower and upper bounds for each rating, by a normal approximation.
+
+    These bound each rating relative to the players' mean. To compare two
+    players, use ``rating_differences`` instead of checking for overlap.
+    """
+    _validate_confidence(confidence)
+    margin = _margin(np.diag(covariance), confidence)
+    return rating - margin, rating + margin
+
+
+def rating_differences(
+    rating: np.ndarray,
+    covariance: np.ndarray,
+    *,
+    confidence: float = DEFAULT_CONFIDENCE,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return matrices of ``rating[i] - rating[j]`` with lower and upper interval bounds.
+
+    Each interval uses the variance of the difference itself,
+    ``covariance[i, i] + covariance[j, j] - 2 * covariance[i, j]``, so it
+    accounts for the correlation between the two ratings. The diagonal is zero.
+    """
+    _validate_confidence(confidence)
+    difference = rating[:, None] - rating[None, :]
+    variance = np.diag(covariance)
+    margin = _margin(variance[:, None] + variance[None, :] - 2 * covariance, confidence)
+    return difference, difference - margin, difference + margin
+
+
+def _margin(variance: np.ndarray, confidence: float) -> np.ndarray:
+    # Rounding can leave tiny negative variances, e.g. for a self-difference.
+    error = np.sqrt(np.maximum(variance, 0))
+    # Use the lower tail so a confidence just below one doesn't round up.
+    return -NormalDist().inv_cdf((1 - confidence) / 2) * error

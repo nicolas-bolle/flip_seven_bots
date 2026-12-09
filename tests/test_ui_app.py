@@ -6,6 +6,7 @@ import pytest
 
 from flip_seven_bots.game import VengeanceRules
 from flip_seven_bots.gui.play import app
+from flip_seven_bots.gui.play.options import Options, default_seats, parse_options
 
 
 @pytest.mark.parametrize(
@@ -38,7 +39,7 @@ def test_app_forwards_events_until_quit_and_cleans_up(
     monkeypatch.setattr(pygame.mouse, 'get_pos', lambda: (4, 5))
     monkeypatch.setattr(app, 'GameScene', lambda _table, report_dir: scene)
 
-    app.main(['--bug-dir', str(tmp_path)])
+    app.main(parse_options(['--bug-dir', str(tmp_path)]))
 
     scene.handle_event.assert_called_once_with(forwarded)
     scene.update.assert_called_once_with(123)
@@ -59,7 +60,7 @@ def test_app_cleans_up_when_scene_creation_fails(
         app, 'GameScene', Mock(side_effect=RuntimeError('scene failed'))
     )
     with pytest.raises(RuntimeError, match='scene failed'):
-        app.main(['--bug-dir', str(tmp_path)])
+        app.main(parse_options(['--bug-dir', str(tmp_path)]))
     cleanup.assert_called_once_with()
 
 
@@ -89,7 +90,7 @@ def test_escape_goes_to_an_open_dialog_instead_of_quitting(
     scene = Mock(dialog_open=True)
     run_app(monkeypatch, scene, [[escape], [pygame.event.Event(pygame.QUIT)]])
 
-    app.main(['--bug-dir', str(tmp_path)])
+    app.main(parse_options(['--bug-dir', str(tmp_path)]))
     scene.handle_event.assert_called_once_with(escape)
 
 
@@ -101,7 +102,7 @@ def test_crash_writes_a_report_and_reraises(
     run_app(monkeypatch, scene, [[]])
 
     with pytest.raises(RuntimeError, match='engine exploded'):
-        app.main(['--bug-dir', str(tmp_path)])
+        app.main(parse_options(['--bug-dir', str(tmp_path)]))
     [report] = tmp_path.iterdir()
     assert report.name.endswith('_crash.md')
     assert 'RuntimeError: engine exploded' in report.read_text()
@@ -118,21 +119,28 @@ def test_crash_is_reraised_even_if_the_report_cannot_be_written(
     run_app(monkeypatch, scene, [[]])
 
     with pytest.raises(RuntimeError, match='engine exploded'):
-        app.main(['--bug-dir', str(blocked)])
+        app.main(parse_options(['--bug-dir', str(blocked)]))
     assert 'Could not save a crash report' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    ('flag', 'brutal'), [('--vengeance', False), ('--brutal', True)]
-)
-def test_mode_flags_create_vengeance_game_directly(
-    monkeypatch: pytest.MonkeyPatch, flag: str, brutal: bool
+@pytest.mark.parametrize('brutal', [False, True])
+def test_app_accepts_typed_options_to_launch_vengeance_directly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, brutal: bool
 ) -> None:
     scene = Mock(dialog_open=False)
     run_app(monkeypatch, scene, [[pygame.event.Event(pygame.QUIT)]])
     constructor = Mock(return_value=scene)
     monkeypatch.setattr(app, 'GameScene', constructor)
-    app.main([flag])
+    app.main(
+        Options(
+            seats=default_seats(),
+            random_state=None,
+            bug_dir=tmp_path,
+            vengeance=True,
+            brutal=brutal,
+            show_setup=False,
+        )
+    )
     table = constructor.call_args.args[0]
     assert isinstance(table.game.rules, VengeanceRules)
     assert table.game.rules.brutal is brutal
@@ -169,7 +177,7 @@ def test_app_returns_to_setup_with_the_previous_settings(
         )
         constructor = Mock(return_value=scene)
         monkeypatch.setattr(app, 'GameScene', constructor)
-        app.main([])
+        app.main(parse_options([]))
         first, second = [call.args[0] for call in constructor.call_args_list]
         assert first is not second
         for table in (first, second):

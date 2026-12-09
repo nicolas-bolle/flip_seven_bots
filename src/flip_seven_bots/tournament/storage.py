@@ -43,6 +43,7 @@ def save_results(
     games, summary = directory / 'games.csv', directory / 'summary.csv'
     result.games.to_csv(games, index=False)
     result.summary.to_csv(summary)
+    result.differences.to_csv(directory / 'differences.csv')
     if metadata is not None and options is not None:
         (directory / 'settings.json').write_text(
             json.dumps(metadata, indent=2) + '\n', encoding='utf-8'

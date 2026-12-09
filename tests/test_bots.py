@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from flip_seven_bots.bots import (
+    DecisionBot,
     EVWithBonus,
     ExpectedValueBot,
     RandomBot,
@@ -34,6 +35,7 @@ from flip_seven_bots.tournament import play_tournament
 
 FLIP_THREE = Card(CardType.FLIP_THREE)
 FREEZE = Card(CardType.FREEZE)
+SECOND_CHANCE = Card(CardType.SECOND_CHANCE)
 
 
 @pytest.mark.parametrize('name', PRESETS)
@@ -244,6 +246,145 @@ def test_expected_value_bot_compares_hit_average_with_current_score(
 
     assert policies.expected_hit_score(view, decision) == pytest.approx(expected)
     assert ExpectedValueBot().choose(view) == move
+
+
+@pytest.mark.parametrize(
+    ('opponent', 'draws', 'aggression', 'conservativeness', 'move'),
+    [
+        (10, (5, 3), 19, 0, Stay()),
+        (10, (5, 3), 21, 0, Hit()),
+        (10, (5, 5), 1000, 0, Stay()),
+        (1, (5, 3, 3), 0, 12, Hit()),
+        (1, (5, 3, 3), 0, 13, Stay()),
+    ],
+)
+def test_decision_bot_weights_live_lag_and_lead_by_the_odds(
+    opponent: int,
+    draws: tuple[int, ...],
+    aggression: float,
+    conservativeness: float,
+    move: Move,
+) -> None:
+    game = Game(
+        2,
+        deck=Deck.stacked([number(5), number(opponent), *(number(v) for v in draws)]),
+        rules=Rules(target_score=50),
+    )
+    bot = DecisionBot(
+        losing_aggression=aggression, winning_conservativeness=conservativeness
+    )
+    assert bot.choose(game.view(1)) == move
+
+
+def test_hit_outlook_counts_busts_that_end_the_round() -> None:
+    game = Game(1, deck=Deck.stacked([number(5), number(5), number(3)]))
+    view = game.view(0)
+    decision = view.decision
+    assert isinstance(decision, HitOrStay)
+    assert policies.hit_outlook(view, decision) == (4, 0.5)
+
+
+@pytest.mark.parametrize(('draw', 'target'), [(7, 1), (9, 2)])
+def test_decision_bot_freezes_itself_if_it_would_stay_or_the_leading_opponent(
+    draw: int, target: int
+) -> None:
+    game = Game(
+        3, deck=Deck.stacked([number(7), number(10), number(4), FREEZE, number(draw)])
+    )
+    game.apply(Hit())
+    assert DecisionBot().choose(game.view(1)) == Target(target)
+
+
+def test_decision_bot_gives_spare_second_chance_to_the_lowest_live_score() -> None:
+    game = Game(
+        3,
+        deck=Deck.stacked([SECOND_CHANCE, number(4), number(10), SECOND_CHANCE]),
+    )
+    game.apply(Hit())
+    assert DecisionBot().choose(game.view(1)) == Target(2)
+
+
+def test_decision_bot_evaluates_a_small_flip_three_tree_exactly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_sample(view: GameView, rng: Random | None = None) -> Card:
+        pytest.fail('a small draw tree should not need sampling')
+
+    monkeypatch.setattr(GameView, 'draw', unexpected_sample)
+    view = flip_three_for_seat_one(number(8), number(9), number(10))
+    before = view.mark()
+    assert DecisionBot().choose(view) == Target(1)
+    assert view.mark() == before
+
+
+def test_decision_bot_bounds_and_repeats_flip_three_sampling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = flip_three_for_seat_one(*(number(i) for i in (1, 2, 3, 5, 6, 8, 9, 10)))
+    before = view.mark()
+    deal = GameView.deal
+    draw = GameView.draw
+    exact_draws = 0
+    sampled: list[Card] = []
+
+    def count_exact(view: GameView, card: Card) -> None:
+        nonlocal exact_draws
+        exact_draws += 1
+        deal(view, card)
+
+    def track_sample(view: GameView, rng: Random | None = None) -> Card:
+        card = draw(view, rng)
+        sampled.append(card)
+        return card
+
+    monkeypatch.setattr(GameView, 'deal', count_exact)
+    monkeypatch.setattr(GameView, 'draw', track_sample)
+
+    assert DecisionBot().choose(view) == Target(1)
+    assert 0 < exact_draws <= 2 * 64
+    assert len(sampled) == 2 * 64 * 3  # All draws are safe for both targets.
+    assert view.mark() == before
+    first = sampled.copy()
+    sampled.clear()
+    assert DecisionBot().choose(view) == Target(1)
+    assert sampled == first
+    assert view.mark() == before
+
+
+def test_decision_bot_flips_for_the_highest_scoring_opponent_when_everyone_would_bust() -> (
+    None
+):
+    game = Game(
+        3,
+        deck=Deck.stacked(
+            [number(7), number(12), number(4), FLIP_THREE, *[number(4)] * 3]
+        ),
+    )
+    game.apply(Hit())
+    assert DecisionBot().choose(game.view(1)) == Target(2)
+
+
+def test_decision_bot_compares_expected_live_scores_before_ranking_opponents() -> None:
+    game = Game(
+        3,
+        deck=Deck.stacked(
+            [
+                number(2),
+                number(6),
+                number(3),
+                FLIP_THREE,
+                number(2),
+                number(2),
+                number(4),
+                number(5),
+            ]
+        ),
+    )
+    game.apply(Hit())
+    # Flipping for seat 0 leaves it with 0 or 14, each half the time. Its
+    # expected score of 7 is the highest rival score, so the bot trails by 5.
+    # Flipping for itself always busts, leaving it 6 behind.
+    assert DecisionBot().choose(game.view(1)) == Target(0)
 
 
 @pytest.mark.parametrize(

@@ -52,9 +52,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     trace.add_argument('--brutal', action='store_true')
     args, rest = parser.parse_known_args(argv)
     if args.command == 'play':
+        from .gui.play.options import parse_options
+
+        options = parse_options(rest)
         from .gui.play.app import main as play
 
-        play(rest)
+        play(options)
     elif args.command == 'tournament':
         _tournament(rest)
     elif args.command == 'compare':

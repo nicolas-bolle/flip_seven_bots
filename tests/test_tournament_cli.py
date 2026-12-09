@@ -22,7 +22,7 @@ def test_default_lineup_and_settings() -> None:
         'Threshold 20',
         'Threshold 30',
         'Expected value',
-        'EV With Bonus',
+        'Decision',
     ]
     assert (options.games, options.players_per_game, options.rules) == (
         1000,
@@ -130,6 +130,8 @@ def test_run_prints_progress_and_summary_and_saves_results(
     games = pd.read_csv(tmp_path / 'out' / 'games.csv')
     summary = pd.read_csv(tmp_path / 'out' / 'summary.csv', index_col='player')
     assert len(games) == 6 and len(summary) == 2
+    differences = pd.read_csv(tmp_path / 'out' / 'differences.csv')
+    assert len(differences) == 2
     settings = json.loads((tmp_path / 'out' / 'settings.json').read_text())
     assert settings['random_state'] == 1 and settings['games_played'] == 3
     assert settings['bots'] == {
@@ -284,11 +286,14 @@ def test_unified_play_dispatches_to_game_window(
 ) -> None:
     from flip_seven_bots.cli import main
     from flip_seven_bots.gui.play import app
+    from flip_seven_bots.gui.play.options import Options
 
-    calls = []
-    monkeypatch.setattr(app, 'main', lambda argv: calls.append(argv))
+    calls: list[Options] = []
+    monkeypatch.setattr(app, 'main', calls.append)
     main(['play', '--bot', 'random'])
-    assert calls == [['--bot', 'random']]
+    [options] = calls
+    assert [seat.name for seat in options.seats] == ['Random']
+    assert not options.show_setup
 
 
 def test_unified_tournament_dispatches_gui_and_terminal(

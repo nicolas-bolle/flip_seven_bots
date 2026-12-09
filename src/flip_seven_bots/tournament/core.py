@@ -29,6 +29,8 @@ from .ratings import (
     PairwiseResults,
     _validate_confidence,
     elo_update,
+    rating_differences,
+    rating_intervals,
 )
 
 if TYPE_CHECKING:
@@ -102,6 +104,16 @@ class TournamentResult:
     Statistics are ``NaN`` for a player who never played.
     """
 
+    differences: pd.DataFrame
+    """One row per ordered pair of players who played, in ``summary`` order.
+
+    Indexed by ``player`` and ``opponent``. ``difference`` is the player's
+    ``rating`` minus the opponent's, with ``difference_low`` and
+    ``difference_high`` bounding its confidence interval. This interval
+    accounts for the correlation between the two ratings, so use it rather
+    than checking whether their separate intervals overlap.
+    """
+
     def plot_ratings(self) -> go.Figure:
         """Plot each player's ``rating`` with its confidence interval, best first."""
         return plots.plot_ratings(self.summary)
@@ -164,14 +176,22 @@ class TournamentResult:
         results = PairwiseResults(active)
         for record in records:
             results.add(record.game, record.players, record.places)
+        if active:
+            rating, covariance = results.fit_with_covariance()
+        else:
+            rating, covariance = np.empty(0), np.empty((0, 0))
+        low, high = rating_intervals(rating, covariance, confidence=confidence)
         fitted = pd.DataFrame(
-            np.column_stack(results.fit(confidence=confidence)) + initial_rating
-            if active
-            else np.empty((0, 3)),
+            {'rating': rating, 'rating_low': low, 'rating_high': high},
             index=active,
-            columns=['rating', 'rating_low', 'rating_high'],
+        ).add(initial_rating)
+        summary = _summarize(played, list(players), fitted, elo)
+        differences = _differences(
+            active,
+            [name for name in summary.index if name in fitted.index],
+            *rating_differences(rating, covariance, confidence=confidence),
         )
-        return cls(played, _summarize(played, list(players), fitted, elo))
+        return cls(played, summary, differences)
 
 
 def _prototype_factory(bot: Bot) -> BotFactory:
@@ -337,13 +357,26 @@ def run_tournament(
         played.append(record)
         elo.update(zip(record.players, record.elo))
         leader = max(elo, key=elo.__getitem__)
-        bar.set_postfix(leader=leader, elo=round(elo[leader]))
+        bar.set_postfix(leader=leader, elo=round(elo[leader]), refresh=False)
     return TournamentResult.from_records(
         played,
         list(bots),
         initial_rating=initial_rating,
         confidence=confidence,
     )
+
+
+def _differences(
+    players: list[str], order: list[str], *matrices: np.ndarray
+) -> pd.DataFrame:
+    columns = ['difference', 'difference_low', 'difference_high']
+    pairs = pd.MultiIndex.from_product([order, order], names=['player', 'opponent'])
+    index = pairs[pairs.get_level_values(0) != pairs.get_level_values(1)]
+    tables = [
+        pd.DataFrame(matrix, index=players, columns=players).stack()
+        for matrix in matrices
+    ]
+    return pd.concat(tables, axis=1, keys=columns).reindex(index)
 
 
 def _summarize(

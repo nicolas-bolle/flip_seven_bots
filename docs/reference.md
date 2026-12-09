@@ -23,6 +23,8 @@ For setup and step-by-step guides, start with the [README](../README.md).
 Options given to `flip7 play` configure the window; human players always play
 in the window. Run every command with `uv run`; each accepts `--help`. The
 [commands guide](cli.md) summarizes them all.
+To launch the game window from Python without parsing CLI arguments, pass a
+`gui.play.options.Options` instance to `gui.play.app.main`.
 
 ## Project layout
 
@@ -90,12 +92,39 @@ Rules notes:
 | `ThresholdBot` | `threshold` | `threshold-20`, `threshold-30`, `threshold-40` | Hits until its round score reaches the threshold |
 | `ExpectedValueBot` | `expected` | `expected` | Hits only if one more card is expected to raise its round score |
 | `EVWithBonus` | `ev-bonus` | `ev-bonus` | Like `ExpectedValueBot`, but adds `value_n` to each non-busting hit outcome that leaves it holding `n` number cards |
+| `DecisionBot` | `decision` | `decision` | Adjusts hit/stay for the standings and uses specific policies for base-game action cards |
 
 All of them support every decision in every game mode. The command line and
 setup screens take a bot by name or by the path of a bot file; `flip7 bots`
 lists the names. For another threshold, save a bot file (see
 [Write and test a bot](writing-bots.md#2-register-it-and-save-a-bot-file)) or
 use `ThresholdBot(threshold=score)` from Python.
+
+`DecisionBot` uses **live scores** (banked points plus current round scores).
+Its two settings, `losing_aggression` and `winning_conservativeness`, are
+nonnegative point weights, both defaulting to 0. It hits when this expression
+is positive or when staying is illegal:
+
+```text
+expected hit score - current round score
+    + (1 - P(bust)) × normalized lag × losing_aggression
+    - P(bust) × normalized lead × winning_conservativeness
+```
+
+Lag and lead compare the bot to its highest-scoring opponent, divided by the
+game's target score and capped at 1. The bot freezes itself if it would stay;
+otherwise it freezes the eligible opponent with the highest live score. It
+gives a duplicate Second Chance to the eligible opponent with the lowest live
+score. For Flip Three it chooses the target that maximizes its expected live
+score minus the highest opponent expected live score. It evaluates a target
+exactly if its tree takes at most 64 simulated draws; otherwise it estimates
+scores using 64 reproducible sequences drawn without replacement. The
+approximation can pick a different target when scores are close.
+The evaluation stops after the three
+draws (or an early bust or Flip 7); it does not play out deferred actions or
+future turns. Tied targets use legal move order. Vengeance-only target choices
+prefer the first eligible opponent; card picks and Brutal bonus decisions use
+the first legal move.
 
 ## Playing games
 
@@ -384,11 +413,11 @@ uv run flip7 tournament --bot random --bot careful=threshold-40 \
 ```
 
 This shows a progress bar, prints the summary with each rating's 95% interval,
-and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
+and, with `--output`, saves `games.csv`, `summary.csv`, `differences.csv`, and `settings.json`.
 
 | Option | Effect |
 | --- | --- |
-| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and EV With Bonus |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and Decision |
 | `--games N` | Number of games (default 1000) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
 | `--random-state N` | Random state for seating, decks, and bots |
@@ -407,7 +436,7 @@ uv run flip7 tournament
 ```
 
 The window defaults to 1000 games with Threshold 20, Threshold 30, Expected
-value, and EV With Bonus. The setup screen lets you choose the game
+value, and Decision. The setup screen lets you choose the game
 mode, number of games, players per game, random state, workers, and up to ten bots;
 click a bot to cycle through the available names. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead
@@ -442,6 +471,7 @@ result = run_tournament(
 print(result.summary)  # games, wins, win_rate, mean_place, mean_score,
 # rating, rating_low, rating_high, elo
 result.games  # per game and player: seat, score, place, won, Elo
+result.differences.loc[('ev', 't25')]  # rating gap with its interval
 
 result.plot_ratings().show()  # each rating with its confidence interval
 result.plot_elo().show()  # Elo history, with final ratings and intervals
@@ -483,7 +513,14 @@ tied scores draw. Two ratings are computed from these, on the same Elo scale:
   independent unit, so the related pairwise results within a game aren't
   counted as separate evidence. `confidence` must be between 0 and 1, exclusive.
   Intervals are empty with fewer than two games.
-  Treat bots whose intervals overlap as indistinguishable.
+  Each interval bounds a rating relative to the players' average, so don't
+  compare two bots by checking whether their intervals overlap.
+  `result.differences` has one row per ordered pair of bots that played
+  (`player`, `opponent`), with the `difference` in rating and its
+  `difference_low` and `difference_high` bounds. These use the variance of
+  the difference itself, which accounts for the correlation between the two
+  ratings. `PairwiseResults.fit_with_covariance` returns the full covariance
+  matrix, and `rating_intervals` and `rating_differences` turn it into intervals.
 - **`elo`** is an online Elo rating updated after every game, shown in
   `result.games` and the tournament window's chart. Each player's change is
   their K-factor divided by `n - 1`, times the sum of actual minus expected
