@@ -165,6 +165,35 @@ The `rollouts` helpers use the bot you supply for every seat and every sample.
 Prefer a stateless rollout bot, or allow for its shared state and randomness
 when interpreting the estimates.
 
+## Tune DecisionBot
+
+From the repository root:
+
+```shell
+uv run --group training python bots/training/decision.py --jobs 4
+```
+
+The trainer uses Optuna to search `losing_aggression` and
+`winning_conservativeness` over `[0, 100]`. By default it runs 30 trials of
+1,500 complete base-game games each, starting with `(0, 0)`. Every trial
+uses the same schedule and plays against Threshold 20, Threshold 30, and
+Expected Value. Optuna maximizes the fitted Bradley–Terry rating; the
+95% confidence bounds are stored with each trial, not used as the objective.
+
+The trainer then evaluates the three best distinct nonbaseline settings and
+`(0, 0)` on a separate shared schedule of 10,000 games per setting. It recommends
+the highest-rated finalist whose lower confidence bound exceeds the baseline's
+upper bound, a conservative screening rule; otherwise it recommends `(0, 0)`.
+The script prints the recommended TOML parameters and never changes the preset.
+
+Reuse `--storage` (default `decision-study.sqlite3`) to resume the search or
+increase `--trials` to extend it. Validation reruns on each invocation.
+Each search trial and validation candidate shows a game progress bar; use
+`--quiet` to hide the bars.
+Use a fresh study file if you change the bot code, search game count, search
+random state, or opponents. See `--help` for shorter smoke-run settings and
+the separate validation random state.
+
 ## Debug a game
 
 Press F1 in the game window to save a bug report, then rebuild the game with

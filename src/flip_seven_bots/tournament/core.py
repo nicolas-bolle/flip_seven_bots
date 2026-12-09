@@ -337,7 +337,7 @@ def run_tournament(
         played.append(record)
         elo.update(zip(record.players, record.elo))
         leader = max(elo, key=elo.__getitem__)
-        bar.set_postfix(leader=leader, elo=round(elo[leader]))
+        bar.set_postfix(leader=leader, elo=round(elo[leader]), refresh=False)
     return TournamentResult.from_records(
         played,
         list(bots),

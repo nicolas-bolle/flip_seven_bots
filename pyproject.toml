@@ -50,3 +50,6 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
 ]
+training = [
+    "optuna>=5.1.0",
+]
