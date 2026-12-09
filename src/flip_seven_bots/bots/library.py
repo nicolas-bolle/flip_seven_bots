@@ -16,6 +16,7 @@ PRESETS = (
     'threshold-40',
     'expected',
     'ev-bonus',
+    'decision',
 )
 """Bundled bot names, in listing order; each has a file in ``bots/presets``."""
 

@@ -4,7 +4,7 @@ from pathlib import Path
 import pygame
 import pytest
 
-from flip_seven_bots.bots import BotSpec, ExpectedValueBot, ThresholdBot
+from flip_seven_bots.bots import BotSpec, ExpectedValueBot, ThresholdBot, available
 from flip_seven_bots.gui.play.options import MAX_PLAYERS, bot_seat
 from flip_seven_bots.gui.play.setup_scene import (
     ADD_BUTTON,
@@ -93,7 +93,7 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     BotSpec.from_bot(ThresholdBot(threshold=27), name='Threshold 27').dump(path)
     scene = SetupScene([bot_seat(f'Mine={path}')])
     bot = _row_rects(0)[1]
-    for _ in range(8):  # human, six presets, then back to the file
+    for _ in range(len(available()) + 2):  # Human, available bots, then the file.
         click(scene, bot)
     assert scene.players[0].bot == path
 

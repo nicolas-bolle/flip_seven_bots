@@ -90,12 +90,36 @@ Rules notes:
 | `ThresholdBot` | `threshold` | `threshold-20`, `threshold-30`, `threshold-40` | Hits until its round score reaches the threshold |
 | `ExpectedValueBot` | `expected` | `expected` | Hits only if one more card is expected to raise its round score |
 | `EVWithBonus` | `ev-bonus` | `ev-bonus` | Like `ExpectedValueBot`, but adds `value_n` to each non-busting hit outcome that leaves it holding `n` number cards |
+| `DecisionBot` | `decision` | `decision` | Adjusts hit/stay for the standings and uses specific policies for base-game action cards |
 
 All of them support every decision in every game mode. The command line and
 setup screens take a bot by name or by the path of a bot file; `flip7 bots`
 lists the names. For another threshold, save a bot file (see
 [Write and test a bot](writing-bots.md#2-register-it-and-save-a-bot-file)) or
 use `ThresholdBot(threshold=score)` from Python.
+
+`DecisionBot` uses **live scores** (banked points plus current round scores).
+Its two settings, `losing_aggression` and `winning_conservativeness`, are
+nonnegative point weights, both defaulting to 0. It hits when this expression
+is positive or when staying is illegal:
+
+```text
+expected hit score - current round score
+    + (1 - P(bust)) × normalized lag × losing_aggression
+    - P(bust) × normalized lead × winning_conservativeness
+```
+
+Lag and lead compare the bot to its highest-scoring opponent, divided by the
+game's target score and capped at 1. The bot freezes itself if it would stay;
+otherwise it freezes the eligible opponent with the highest live score. It
+gives a duplicate Second Chance to the eligible opponent with the lowest live
+score. For Flip Three it weights each possible sequence by the remaining card
+counts and chooses the target that maximizes its expected live score minus the
+highest opponent expected live score. The evaluation stops after the three
+draws (or an early bust or Flip 7); it does not play out deferred actions or
+future turns. Tied targets use legal move order. Vengeance-only target choices
+prefer the first eligible opponent; card picks and Brutal bonus decisions use
+the first legal move.
 
 ## Playing games
 

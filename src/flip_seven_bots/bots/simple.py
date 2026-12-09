@@ -7,7 +7,6 @@ from flip_seven_bots.game import (
     Bot,
     ChooseCard,
     ChooseTarget,
-    Decision,
     FlipSevenBonus,
     GameView,
     HitOrStay,
@@ -17,6 +16,7 @@ from flip_seven_bots.game import (
 from .policies import (
     first_legal,
     maximize_expected_score,
+    own_decision,
     prefer_opponent,
     random_legal,
     stay_at_threshold,
@@ -48,7 +48,7 @@ class ThresholdBot(Bot):
 
     def choose(self, view: GameView) -> Move:
         """Apply the threshold or choose a legal move for a card effect."""
-        decision = _own_decision(view)
+        decision = own_decision(view)
         match decision:
             case HitOrStay():
                 return stay_at_threshold(view, decision, self.threshold)
@@ -73,7 +73,7 @@ class ExpectedValueBot(Bot):
 
     def choose(self, view: GameView) -> Move:
         """Compare expected scores for hit/stay; use simple rules for card effects."""
-        decision = _own_decision(view)
+        decision = own_decision(view)
         match decision:
             case HitOrStay():
                 return maximize_expected_score(view, decision)
@@ -113,7 +113,7 @@ class EVWithBonus(Bot):
 
     def choose(self, view: GameView) -> Move:
         """Compare bonus-adjusted expected scores for hit/stay; use simple rules otherwise."""
-        decision = _own_decision(view)
+        decision = own_decision(view)
         match decision:
             case HitOrStay():
                 bonuses = (
@@ -131,10 +131,3 @@ class EVWithBonus(Bot):
                 return first_legal(view)
             case _:
                 assert_never(decision)
-
-
-def _own_decision(view: GameView) -> Decision:
-    decision = view.decision
-    if decision is None or decision.player != view.seat:
-        raise ValueError('the view has no legal moves for its seat')
-    return decision

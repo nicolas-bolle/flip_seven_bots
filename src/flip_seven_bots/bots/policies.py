@@ -10,11 +10,14 @@ from collections.abc import Sequence
 from random import Random
 
 from flip_seven_bots.game import (
+    CardType,
     ChooseTarget,
+    Decision,
     FlipSevenBonus,
     GameView,
     HitOrStay,
     Move,
+    Stay,
     TakeBonus,
 )
 
@@ -59,6 +62,13 @@ def expected_hit_score(
     busted and with the round still going, holding ``n`` number cards, more
     than before the hit.
     """
+    return hit_outlook(view, decision, bonuses)[0]
+
+
+def hit_outlook(
+    view: GameView, decision: HitOrStay, bonuses: Sequence[float] = ()
+) -> tuple[float, float]:
+    """Return the expected score and bust probability from the same one-draw branches."""
     cards = view.next_cards()
     if not cards:
         raise ValueError('no cards are available to draw')
@@ -66,15 +76,26 @@ def expected_hit_score(
     held = view.players[decision.player].number_count()
     total = 0.0
     copies = 0
+    busts = 0
     for card, count in cards:
         with view.trial():
             view.apply(decision.hit())
             view.deal(card)
             bonus = _hand_size_bonus(view, decision.player, round_number, held, bonuses)
-            score = _round_score_after(view, decision.player, round_number)
+            if isinstance(view.decision, FlipSevenBonus):
+                view.apply(TakeBonus())
+            result = view.last_round
+            if result is not None and result.round_number == round_number:
+                score = result.scores[decision.player]
+                # Without a Flip 7, only a bust can end the round on this draw.
+                busted = result.flip_seven_player is None
+            else:
+                score = view.score(decision.player)
+                busted = view.players[decision.player].is_busted
             total += count * (score + bonus)
+            busts += count * busted
         copies += count
-    return total / copies
+    return total / copies, busts / copies
 
 
 def maximize_expected_score(
@@ -88,11 +109,140 @@ def maximize_expected_score(
     return decision.stay()
 
 
-def _legal_moves(view: GameView) -> tuple[Move, ...]:
+def choose_risk_adjusted_hit(
+    view: GameView,
+    decision: HitOrStay,
+    losing_aggression: float,
+    winning_conservativeness: float,
+) -> Move:
+    """Adjust the expected gain by the bot's live lag or lead and bust odds."""
+    if not decision.can_stay:
+        return decision.hit()
+    expected, bust = hit_outlook(view, decision)
+    margin = _lead(_live_scores(view), decision.player)
+    scale = max(1, view.rules.target_score)
+    lag = min(1.0, max(0.0, -margin / scale))
+    lead = min(1.0, max(0.0, margin / scale))
+    advantage = (
+        expected
+        - view.score(decision.player)
+        + (1 - bust) * lag * losing_aggression
+        - bust * lead * winning_conservativeness
+    )
+    return decision.hit() if advantage > 0 else decision.stay()
+
+
+def freeze_target(
+    view: GameView,
+    decision: ChooseTarget,
+    losing_aggression: float,
+    winning_conservativeness: float,
+) -> Move:
+    """Freeze the bot if it would stay, otherwise stop the leading eligible opponent."""
+    if len(decision.targets) == 1:
+        return decision.moves[0]
+    seat = decision.player
+    if (
+        seat in decision.targets
+        and view.me.is_active
+        and view.me.cards
+        and all(card.kind is not CardType.ZERO for card in view.me.cards)
+    ):
+        # Evaluate a normal turn instead of resolving the pending Freeze.
+        state = view.state.copy()
+        turn = HitOrStay(seat, can_stay=True)
+        state.set(state, 'tasks', ())
+        state.set_waiting(turn)
+        turn_view = GameView(state, view.rules, seat)
+        if isinstance(
+            choose_risk_adjusted_hit(
+                turn_view, turn, losing_aggression, winning_conservativeness
+            ),
+            Stay,
+        ):
+            return decision.choose(seat)
+    scores = _live_scores(view)
+    opponents = (target for target in decision.targets if target != seat)
+    return decision.choose(max(opponents, key=scores.__getitem__))
+
+
+def second_chance_target(view: GameView, decision: ChooseTarget) -> Move:
+    """Give a spare Second Chance to the eligible player with the lowest live score."""
+    scores = _live_scores(view)
+    return decision.choose(min(decision.targets, key=scores.__getitem__))
+
+
+def best_flip_three_target(view: GameView, decision: ChooseTarget) -> Move:
+    """Maximize the bot's expected live score minus the best opponent's expected score."""
+    if len(decision.targets) == 1:
+        return decision.moves[0]
+
+    def margin(target: int) -> float:
+        with view.trial():
+            round_number = view.round_number
+            view.apply(decision.choose(target))
+            scores = _flip_scores(view, target, round_number, remaining=3)
+            return _lead(scores, decision.player)
+
+    return decision.choose(max(decision.targets, key=margin))
+
+
+def _flip_scores(
+    view: GameView, target: int, round_number: int, remaining: int
+) -> tuple[float, ...]:
+    if isinstance(view.decision, FlipSevenBonus):
+        view.apply(TakeBonus())
+    result = view.last_round
+    if result is not None and result.round_number == round_number:
+        return result.totals
+    if not remaining or not view.players[target].is_active:
+        return _live_scores(view)
+
+    # A duplicate Second Chance interrupts the flip immediately; other target
+    # choices are deferred until all three draws are over.
+    pending = view.decision
+    if (
+        isinstance(pending, ChooseTarget)
+        and pending.card.kind is CardType.SECOND_CHANCE
+    ):
+        view.apply(second_chance_target(view, pending))
+    if view.card_for != target:
+        return _live_scores(view)
+
+    totals = [0.0] * len(view.players)
+    copies = 0
+    for card, count in view.next_cards():
+        with view.trial():
+            view.deal(card)
+            scores = _flip_scores(view, target, round_number, remaining - 1)
+        for seat, score in enumerate(scores):
+            totals[seat] += count * score
+        copies += count
+    if not copies:
+        raise ValueError('no cards are available to draw during Flip Three')
+    return tuple(total / copies for total in totals)
+
+
+def _live_scores(view: GameView) -> tuple[float, ...]:
+    return tuple(
+        player.total_score + view.score(player.seat) for player in view.players
+    )
+
+
+def _lead(scores: Sequence[float], seat: int) -> float:
+    opponents = (score for i, score in enumerate(scores) if i != seat)
+    return scores[seat] - max(opponents, default=scores[seat])
+
+
+def own_decision(view: GameView) -> Decision:
     decision = view.decision
     if decision is None or decision.player != view.seat:
         raise ValueError('the view has no legal moves for its seat')
-    return decision.moves
+    return decision
+
+
+def _legal_moves(view: GameView) -> tuple[Move, ...]:
+    return own_decision(view).moves
 
 
 def _hand_size_bonus(
@@ -111,13 +261,3 @@ def _hand_size_bonus(
     if hand.is_busted or count <= held or count > len(bonuses):
         return 0.0
     return bonuses[count - 1]
-
-
-def _round_score_after(view: GameView, player: int, round_number: int) -> int:
-    """``player``'s score for round ``round_number``, taking a pending Flip 7 bonus."""
-    if isinstance(view.decision, FlipSevenBonus):
-        view.apply(TakeBonus())
-    result = view.last_round
-    if result is not None and result.round_number == round_number:
-        return result.scores[player]
-    return view.score(player)

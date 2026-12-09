@@ -1,0 +1,6 @@
+kind = "decision"
+name = "Decision"
+
+[params]
+losing_aggression = 0.0
+winning_conservativeness = 0.0

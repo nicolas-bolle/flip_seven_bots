@@ -15,6 +15,7 @@ from flip_seven_bots.bots import (
     ExpectedValueBot,
     RandomBot,
     ThresholdBot,
+    available,
 )
 from flip_seven_bots.game import Bot, GameView, Move
 from flip_seven_bots.gui.tournament import app, run_scene
@@ -174,7 +175,7 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     BotSpec.from_bot(ThresholdBot(threshold=27), name='Threshold 27').dump(path)
     scene = TournamentSetupScene(parse_options(['--bot', path, '--bot', 'random']))
     bot = _row_rects(0)[1]
-    for _ in range(7):  # six presets, then back to the file
+    for _ in range(len(available()) + 1):  # Available bots, then the file.
         click(scene, bot)
     assert scene.bots[0].source == path
 
