@@ -6,7 +6,7 @@ import pytest
 
 
 def test_training_can_be_called_with_typed_options(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pytest.importorskip('optuna')
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
@@ -27,6 +27,8 @@ def test_training_can_be_called_with_typed_options(
             quiet=True,
         )
     ) == (0.0, 0.0)
+    stderr = capsys.readouterr().err
+    assert 'Search trial' not in stderr and 'Tournament:' not in stderr
     with pytest.raises(TrainingConfigurationError, match='different random states'):
         train(TrainingOptions(random_state=42, validation_random_state=42))
 
@@ -56,25 +58,26 @@ def test_training_persists_trials_and_resumes_with_the_same_search_protocol(
     assert 'Validation (6 games per candidate' in first.stdout
     assert 'losing_aggression = 0.0\nwinning_conservativeness = 0.0' in first.stdout
     search, validation = first.stderr.split('Validation 1/1:')
-    assert 'Search trial 1:' in search and '8/8' in search
+    assert 'Search trial 1/1:' in search and '8/8' in search
     assert '6/6' in validation
 
+    study = optuna.load_study(study_name='decision', storage=f'sqlite:///{storage}')
+    study.tell(study.ask(), state=optuna.trial.TrialState.FAIL)
     resumed = subprocess.run(
-        [*command, '--trials', '2', '--search-games', '8', '--quiet'],
+        [*command, '--trials', '2', '--search-games', '8'],
         check=True,
         capture_output=True,
         text=True,
     )
-    assert 'Tournament:' not in resumed.stderr
-    study = optuna.load_study(study_name='decision', storage=f'sqlite:///{storage}')
-    assert len(study.trials) == 2
-    baseline, candidate = study.trials
+    assert 'Search trial 2/2:' in resumed.stderr
+    completed = study.get_trials(states=(optuna.trial.TrialState.COMPLETE,))
+    baseline, candidate = completed
     assert baseline.params == {
         'losing_aggression': 0.0,
         'winning_conservativeness': 0.0,
     }
     assert all(0 <= value <= 100 for value in candidate.params.values())
-    for trial in study.trials:
+    for trial in completed:
         assert (
             trial.user_attrs['rating_low']
             <= trial.value

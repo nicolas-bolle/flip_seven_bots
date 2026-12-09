@@ -190,6 +190,8 @@ Reuse `--storage` (default `decision-study.sqlite3`) to resume the search or
 increase `--trials` to extend it. Validation reruns on each invocation.
 Each search trial and validation candidate shows a game progress bar; use
 `--quiet` to hide the bars.
+Search trial headings also show the current trial and total, counting completed
+trials from the saved study when resuming.
 Use a fresh study file if you change the bot code, search game count, search
 random state, or opponents. See `--help` for shorter smoke-run settings and
 the separate validation random state.

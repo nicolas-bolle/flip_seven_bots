@@ -119,13 +119,21 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
             'search settings differ from the saved study; use a new storage file'
         )
 
+    completed_count = len(
+        study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,))
+    )
+
     def objective(trial: optuna.Trial) -> float:
+        nonlocal completed_count
         params = (
             trial.suggest_float(_PARAMETERS[0], 0.0, 100.0),
             trial.suggest_float(_PARAMETERS[1], 0.0, 100.0),
         )
         if not options.quiet:
-            print(f'Search trial {trial.number + 1}: {params}', file=sys.stderr)
+            print(
+                f'Search trial {completed_count + 1}/{options.trials}: {params}',
+                file=sys.stderr,
+            )
         rating = evaluate(
             params,
             opponents,
@@ -136,12 +144,12 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
         )
         trial.set_user_attr('rating_low', rating.low)
         trial.set_user_attr('rating_high', rating.high)
+        completed_count += 1
         return rating.value
 
-    completed = study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,))
-    if len(completed) < options.trials:
+    if completed_count < options.trials:
         study.enqueue_trial(dict(zip(_PARAMETERS, _BASELINE)), skip_if_exists=True)
-        study.optimize(objective, n_trials=options.trials - len(completed))
+        study.optimize(objective, n_trials=options.trials - completed_count)
 
     ranked = sorted(
         study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)),
