@@ -11,7 +11,7 @@ import pytest
 
 from flip_seven_bots.bots import (
     BotSpec,
-    EVWithBonus,
+    DecisionBot,
     ExpectedValueBot,
     RandomBot,
     ThresholdBot,
@@ -100,14 +100,14 @@ def test_setup_starts_with_the_gui_defaults() -> None:
         'Threshold 20',
         'Threshold 30',
         'Expected value',
-        'EV With Bonus',
+        'Decision',
     ]
     bots = {name: prototype(bot) for name, bot in scene.result.bots.items()}
     for threshold in (20, 30):
         bot = bots[f'Threshold {threshold}']
         assert isinstance(bot, ThresholdBot) and bot.threshold == threshold
     assert isinstance(bots['Expected value'], ExpectedValueBot)
-    assert isinstance(bots['EV With Bonus'], EVWithBonus)
+    assert isinstance(bots['Decision'], DecisionBot)
     assert scene.result.games == 1000 and scene.result.players_per_game is None
     assert scene.result.jobs == -1
 

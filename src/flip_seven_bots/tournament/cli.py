@@ -26,7 +26,7 @@ from .ratings import (
 )
 from .storage import save_results as save_results  # noqa: PLC0414
 
-DEFAULT_BOTS = ('threshold-20', 'threshold-30', 'expected', 'ev-bonus')
+DEFAULT_BOTS = ('threshold-20', 'threshold-30', 'expected', 'decision')
 DEFAULT_GAMES = 1000
 BOT_HELP = 'a bot name or .toml path (list names with flip7 bots)'
 

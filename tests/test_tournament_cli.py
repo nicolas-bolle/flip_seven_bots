@@ -22,7 +22,7 @@ def test_default_lineup_and_settings() -> None:
         'Threshold 20',
         'Threshold 30',
         'Expected value',
-        'EV With Bonus',
+        'Decision',
     ]
     assert (options.games, options.players_per_game, options.rules) == (
         1000,

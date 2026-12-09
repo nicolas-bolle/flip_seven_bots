@@ -415,7 +415,7 @@ and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
 
 | Option | Effect |
 | --- | --- |
-| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and EV With Bonus |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and Decision |
 | `--games N` | Number of games (default 1000) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
 | `--random-state N` | Random state for seating, decks, and bots |
@@ -434,7 +434,7 @@ uv run flip7 tournament
 ```
 
 The window defaults to 1000 games with Threshold 20, Threshold 30, Expected
-value, and EV With Bonus. The setup screen lets you choose the game
+value, and Decision. The setup screen lets you choose the game
 mode, number of games, players per game, random state, workers, and up to ten bots;
 click a bot to cycle through the available names. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead
