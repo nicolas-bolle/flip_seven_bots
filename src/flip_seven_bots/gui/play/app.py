@@ -2,7 +2,6 @@
 
 import sys
 import traceback
-from collections.abc import Sequence
 from pathlib import Path
 
 import pygame
@@ -12,7 +11,7 @@ from flip_seven_bots.game import VengeanceRules
 from ..common.widgets import make_icon
 from .bug_report import write_report
 from .game_scene import GameScene
-from .options import parse_options
+from .options import Options
 from .setup_scene import SetupResult, SetupScene
 from .table import Table
 
@@ -32,13 +31,12 @@ def _report_crash(table: Table, directory: Path) -> None:
         print(f'Crash report saved to {path}', file=sys.stderr)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(options: Options) -> None:
     """Run setup or a direct game, then process Pygame events until quit.
 
     A crash after a table is created attempts to save a report before the
     exception is reraised. After initialization, Pygame is shut down on exit.
     """
-    options = parse_options(argv)
     settings = SetupResult(options.seats, options.vengeance, options.brutal)
     table: Table | None = None
     pygame.init()

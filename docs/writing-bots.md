@@ -194,6 +194,12 @@ Use a fresh study file if you change the bot code, search game count, search
 random state, or opponents. See `--help` for shorter smoke-run settings and
 the separate validation random state.
 
+With the training dependency installed, Python callers running from the
+repository root can use `from bots.training.decision import TrainingOptions, train`.
+`train` returns the recommended
+`(losing_aggression, winning_conservativeness)` tuple without parsing CLI
+arguments; `TrainingOptions` fields match the command-line options.
+
 ## Debug a game
 
 Press F1 in the game window to save a bug report, then rebuild the game with

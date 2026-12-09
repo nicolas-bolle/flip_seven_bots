@@ -284,11 +284,14 @@ def test_unified_play_dispatches_to_game_window(
 ) -> None:
     from flip_seven_bots.cli import main
     from flip_seven_bots.gui.play import app
+    from flip_seven_bots.gui.play.options import Options
 
-    calls = []
-    monkeypatch.setattr(app, 'main', lambda argv: calls.append(argv))
+    calls: list[Options] = []
+    monkeypatch.setattr(app, 'main', calls.append)
     main(['play', '--bot', 'random'])
-    assert calls == [['--bot', 'random']]
+    [options] = calls
+    assert [seat.name for seat in options.seats] == ['Random']
+    assert not options.show_setup
 
 
 def test_unified_tournament_dispatches_gui_and_terminal(

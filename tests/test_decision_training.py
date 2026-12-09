@@ -5,6 +5,32 @@ from pathlib import Path
 import pytest
 
 
+def test_training_can_be_called_with_typed_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip('optuna')
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    monkeypatch.setattr(sys, 'argv', ['caller', '--unrelated-option'])
+    from bots.training.decision import (
+        TrainingConfigurationError,
+        TrainingOptions,
+        train,
+    )
+
+    assert train(
+        TrainingOptions(
+            storage=tmp_path / 'decision.sqlite3',
+            trials=1,
+            search_games=8,
+            validation_games=6,
+            jobs=1,
+            quiet=True,
+        )
+    ) == (0.0, 0.0)
+    with pytest.raises(TrainingConfigurationError, match='different random states'):
+        train(TrainingOptions(random_state=42, validation_random_state=42))
+
+
 def test_training_persists_trials_and_resumes_with_the_same_search_protocol(
     tmp_path: Path,
 ) -> None:

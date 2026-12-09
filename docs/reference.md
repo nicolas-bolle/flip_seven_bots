@@ -23,6 +23,8 @@ For setup and step-by-step guides, start with the [README](../README.md).
 Options given to `flip7 play` configure the window; human players always play
 in the window. Run every command with `uv run`; each accepts `--help`. The
 [commands guide](cli.md) summarizes them all.
+To launch the game window from Python without parsing CLI arguments, pass a
+`gui.play.options.Options` instance to `gui.play.app.main`.
 
 ## Project layout
 

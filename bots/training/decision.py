@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -17,6 +18,36 @@ _OPPONENTS = ('threshold-20', 'threshold-30', 'expected')
 _CANDIDATE = 'Decision'
 _BASELINE = (0.0, 0.0)
 _PARAMETERS = ('losing_aggression', 'winning_conservativeness')
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainingOptions:
+    """Settings shared by Python callers and the command line."""
+
+    storage: Path = Path('decision-study.sqlite3')
+    trials: int = 30
+    search_games: int = 1500
+    validation_games: int = 10000
+    finalists: int = 3
+    random_state: int = 42
+    validation_random_state: int = 43
+    jobs: int = -1
+    quiet: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ('trials', 'search_games', 'validation_games', 'finalists'):
+            if getattr(self, name) < 1:
+                raise TrainingConfigurationError(f'{name} must be at least one')
+        if self.random_state == self.validation_random_state:
+            raise TrainingConfigurationError(
+                'search and validation must use different random states'
+            )
+        if self.jobs != -1 and self.jobs < 1:
+            raise TrainingConfigurationError('jobs must be -1 or at least one')
+
+
+class TrainingConfigurationError(ValueError):
+    """Options are invalid or incompatible with the saved study."""
 
 
 @dataclass(frozen=True)
@@ -58,13 +89,6 @@ def evaluate(
     return Rating(float(value), float(low), float(high))
 
 
-def _positive(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError('must be at least one')
-    return number
-
-
 def _completed_rating(trial: FrozenTrial) -> float:
     value = trial.value
     if value is None:
@@ -72,52 +96,27 @@ def _completed_rating(trial: FrozenTrial) -> float:
     return value
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--storage', type=Path, default=Path('decision-study.sqlite3'))
-    parser.add_argument(
-        '--trials',
-        type=_positive,
-        default=30,
-        help='total completed search trials, including the baseline',
-    )
-    parser.add_argument('--search-games', type=_positive, default=1500)
-    parser.add_argument('--validation-games', type=_positive, default=10000)
-    parser.add_argument(
-        '--finalists',
-        type=_positive,
-        default=3,
-        help='number of nonbaseline settings to validate',
-    )
-    parser.add_argument('--random-state', type=int, default=42)
-    parser.add_argument('--validation-random-state', type=int, default=43)
-    parser.add_argument('--jobs', type=int, default=-1)
-    parser.add_argument('--quiet', action='store_true', help='hide progress bars')
-    args = parser.parse_args()
-    if args.random_state == args.validation_random_state:
-        parser.error('search and validation must use different random states')
-    if args.jobs != -1 and args.jobs < 1:
-        parser.error('--jobs must be -1 or at least one')
-
+def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
+    """Run the study and return the recommended (aggression, conservativeness)."""
     opponents = {name: resolve(name) for name in _OPPONENTS}
     protocol = {
-        'games': args.search_games,
-        'random_state': args.random_state,
+        'games': options.search_games,
+        'random_state': options.random_state,
         'opponents': {name: bot.sha256 for name, bot in opponents.items()},
     }
     study = optuna.create_study(
         study_name='decision',
-        storage=f'sqlite:///{args.storage.resolve().as_posix()}',
+        storage=f'sqlite:///{options.storage.resolve().as_posix()}',
         direction='maximize',
-        sampler=optuna.samplers.TPESampler(seed=args.random_state % (2**32)),
+        sampler=optuna.samplers.TPESampler(seed=options.random_state % (2**32)),
         load_if_exists=True,
     )
     previous_protocol = study.user_attrs.get('search_protocol')
     if previous_protocol is None and not study.trials:
         study.set_user_attr('search_protocol', protocol)
     elif previous_protocol != protocol:
-        parser.error(
-            'search settings differ from the saved study; use a new --storage file'
+        raise TrainingConfigurationError(
+            'search settings differ from the saved study; use a new storage file'
         )
 
     def objective(trial: optuna.Trial) -> float:
@@ -125,24 +124,24 @@ def main() -> None:
             trial.suggest_float(_PARAMETERS[0], 0.0, 100.0),
             trial.suggest_float(_PARAMETERS[1], 0.0, 100.0),
         )
-        if not args.quiet:
+        if not options.quiet:
             print(f'Search trial {trial.number + 1}: {params}', file=sys.stderr)
         rating = evaluate(
             params,
             opponents,
-            games=args.search_games,
-            random_state=args.random_state,
-            jobs=args.jobs,
-            progress=not args.quiet,
+            games=options.search_games,
+            random_state=options.random_state,
+            jobs=options.jobs,
+            progress=not options.quiet,
         )
         trial.set_user_attr('rating_low', rating.low)
         trial.set_user_attr('rating_high', rating.high)
         return rating.value
 
     completed = study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,))
-    if len(completed) < args.trials:
+    if len(completed) < options.trials:
         study.enqueue_trial(dict(zip(_PARAMETERS, _BASELINE)), skip_if_exists=True)
-        study.optimize(objective, n_trials=args.trials - len(completed))
+        study.optimize(objective, n_trials=options.trials - len(completed))
 
     ranked = sorted(
         study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)),
@@ -151,7 +150,7 @@ def main() -> None:
     )
     finalists = {_BASELINE: None}
     for trial in ranked:
-        if len(finalists) > args.finalists:
+        if len(finalists) > options.finalists:
             break
         params = (
             float(trial.params[_PARAMETERS[0]]),
@@ -160,20 +159,20 @@ def main() -> None:
         finalists[params] = None
 
     def validate(params: tuple[float, float], index: int) -> Rating:
-        if not args.quiet:
+        if not options.quiet:
             print(f'Validation {index}/{len(finalists)}: {params}', file=sys.stderr)
         rating = evaluate(
             params,
             opponents,
-            games=args.validation_games,
-            random_state=args.validation_random_state,
-            jobs=args.jobs,
-            progress=not args.quiet,
+            games=options.validation_games,
+            random_state=options.validation_random_state,
+            jobs=options.jobs,
+            progress=not options.quiet,
         )
         print(f'{params}: {rating.value:.1f} [{rating.low:.1f}, {rating.high:.1f}]')
         return rating
 
-    print(f'Validation ({args.validation_games} games per candidate; 95% intervals)')
+    print(f'Validation ({options.validation_games} games per candidate; 95% intervals)')
     baseline = validate(_BASELINE, 1)
     best = baseline
     recommendation = _BASELINE
@@ -183,7 +182,45 @@ def main() -> None:
         rating = validate(params, index)
         if rating.low > baseline.high and rating.value > best.value:
             best, recommendation = rating, params
+    return recommendation
 
+
+def main(argv: Sequence[str] | None = None) -> None:
+    defaults = TrainingOptions()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--storage', type=Path, default=defaults.storage)
+    parser.add_argument(
+        '--trials',
+        type=int,
+        default=defaults.trials,
+        help='total completed search trials, including the baseline',
+    )
+    parser.add_argument('--search-games', type=int, default=defaults.search_games)
+    parser.add_argument(
+        '--validation-games', type=int, default=defaults.validation_games
+    )
+    parser.add_argument(
+        '--finalists',
+        type=int,
+        default=defaults.finalists,
+        help='number of nonbaseline settings to validate',
+    )
+    parser.add_argument('--random-state', type=int, default=defaults.random_state)
+    parser.add_argument(
+        '--validation-random-state', type=int, default=defaults.validation_random_state
+    )
+    parser.add_argument('--jobs', type=int, default=defaults.jobs)
+    parser.add_argument(
+        '--quiet',
+        action='store_true',
+        default=defaults.quiet,
+        help='hide progress bars',
+    )
+    args = parser.parse_args(argv)
+    try:
+        recommendation = train(TrainingOptions(**vars(args)))
+    except TrainingConfigurationError as error:
+        parser.error(str(error))
     print('\nRecommended settings:')
     print('[params]')
     for name, value in zip(_PARAMETERS, recommendation):
