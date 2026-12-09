@@ -24,12 +24,16 @@ finishes, the standings show the fitted rating and its 95% interval.
 The summary has one row per bot, ranked by `rating`:
 
 - `rating`, with its 95% interval: the main result. It considers all games at
-  once, so game order doesn't matter. Treat bots whose intervals overlap as
-  indistinguishable, and add games to narrow the intervals.
+  once, so game order doesn't matter. Add games to narrow the intervals.
 - `elo`: an online Elo updated after each game, useful for watching a run
   progress. It depends on game order, so prefer `rating` for conclusions.
 - `wins`, `win_rate`, `mean_place`, and `mean_score`: raw results. Tied winners
   each count a win; in the ratings, tied places count as draws.
+
+To compare two bots, use `result.differences` (or `differences.csv`): the
+rating gap for each pair with its own 95% interval. Overlapping rating intervals
+aren't the right test, because the two ratings are correlated. If a gap's
+interval includes zero, the bots are indistinguishable so far.
 
 Ratings assume a bot's strength doesn't depend on its opponents or the table
 size, so only compare ratings from tournaments with the same players per game.

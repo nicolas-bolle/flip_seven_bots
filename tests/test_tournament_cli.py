@@ -130,6 +130,8 @@ def test_run_prints_progress_and_summary_and_saves_results(
     games = pd.read_csv(tmp_path / 'out' / 'games.csv')
     summary = pd.read_csv(tmp_path / 'out' / 'summary.csv', index_col='player')
     assert len(games) == 6 and len(summary) == 2
+    differences = pd.read_csv(tmp_path / 'out' / 'differences.csv')
+    assert len(differences) == 2
     settings = json.loads((tmp_path / 'out' / 'settings.json').read_text())
     assert settings['random_state'] == 1 and settings['games_played'] == 3
     assert settings['bots'] == {

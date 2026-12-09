@@ -41,7 +41,7 @@ uv run flip7 compare random threshold-30 --games 200 --random-state 7
 - `--jobs N` sets the number of parallel game workers, in the terminal and the
   window. The default, `-1`, uses all available CPUs; use `1` for sequential
   execution. The tournament setup window also has a Workers field.
-- `--output DIR` saves `games.csv`, `summary.csv`, and `settings.json` (bot
+- `--output DIR` saves `games.csv`, `summary.csv`, `differences.csv`, and `settings.json` (bot
   sources and file hashes, random state, settings, and source revision). Existing files are overwritten.
 - `--plots` also saves HTML plots, and requires `--output`. `--quiet` hides the
   terminal progress bar.

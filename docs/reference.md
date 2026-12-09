@@ -413,7 +413,7 @@ uv run flip7 tournament --bot random --bot careful=threshold-40 \
 ```
 
 This shows a progress bar, prints the summary with each rating's 95% interval,
-and, with `--output`, saves `games.csv`, `summary.csv`, and `settings.json`.
+and, with `--output`, saves `games.csv`, `summary.csv`, `differences.csv`, and `settings.json`.
 
 | Option | Effect |
 | --- | --- |
@@ -471,6 +471,7 @@ result = run_tournament(
 print(result.summary)  # games, wins, win_rate, mean_place, mean_score,
 # rating, rating_low, rating_high, elo
 result.games  # per game and player: seat, score, place, won, Elo
+result.differences.loc[('ev', 't25')]  # rating gap with its interval
 
 result.plot_ratings().show()  # each rating with its confidence interval
 result.plot_elo().show()  # Elo history, with final ratings and intervals
@@ -512,7 +513,14 @@ tied scores draw. Two ratings are computed from these, on the same Elo scale:
   independent unit, so the related pairwise results within a game aren't
   counted as separate evidence. `confidence` must be between 0 and 1, exclusive.
   Intervals are empty with fewer than two games.
-  Treat bots whose intervals overlap as indistinguishable.
+  Each interval bounds a rating relative to the players' average, so don't
+  compare two bots by checking whether their intervals overlap.
+  `result.differences` has one row per ordered pair of bots that played
+  (`player`, `opponent`), with the `difference` in rating and its
+  `difference_low` and `difference_high` bounds. These use the variance of
+  the difference itself, which accounts for the correlation between the two
+  ratings. `PairwiseResults.fit_with_covariance` returns the full covariance
+  matrix, and `rating_intervals` and `rating_differences` turn it into intervals.
 - **`elo`** is an online Elo rating updated after every game, shown in
   `result.games` and the tournament window's chart. Each player's change is
   their K-factor divided by `n - 1`, times the sum of actual minus expected

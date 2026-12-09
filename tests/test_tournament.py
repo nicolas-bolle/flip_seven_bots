@@ -14,6 +14,7 @@ from flip_seven_bots.tournament import (
     elo_update,
     fit_bradley_terry,
     play_tournament,
+    rating_differences,
     run_tournament,
 )
 from flip_seven_bots.tournament.ratings import ELO_SCALE
@@ -93,6 +94,18 @@ def test_tournament_records_games_and_chains_ratings() -> None:
     assert summary['games'].tolist() == [4, 4, 4]
     assert summary['wins'].sum() >= 4
     assert summary['win_rate']['t20'] == summary['wins']['t20'] / 4
+
+    differences = result.differences
+    order = summary.index.tolist()
+    pairs = [(a, b) for a in order for b in order if a != b]
+    assert differences.index.tolist() == pairs
+    for player, opponent in pairs:
+        row = differences.loc[(player, opponent)]
+        gap = summary['rating'][player] - summary['rating'][opponent]
+        assert row['difference'] == pytest.approx(gap)
+        assert row['difference_low'] <= gap <= row['difference_high']
+        mirrored = differences.loc[(opponent, player)]
+        assert row['difference_low'] == pytest.approx(-mirrored['difference_high'])
 
 
 def test_tournament_is_reproducible_with_a_seed() -> None:
@@ -193,6 +206,7 @@ def test_smaller_tables_seat_a_subset_and_unplayed_bots_are_unrated() -> None:
         'rating_high',
     ]
     assert benched[statistics].isna().all(axis=None)
+    assert benched.index[0] not in result.differences.index.unique('player')
     assert result.summary.index[-1] == benched.index[0]
     assert result.summary['rating'].dropna().mean() == pytest.approx(1000)
 
@@ -338,6 +352,20 @@ def test_rating_interval_matches_the_closed_form_for_two_players() -> None:
     error = ELO_SCALE * np.sqrt(40 / 39 / (40 * 0.75 * 0.25)) / 2
     np.testing.assert_allclose(high - rating, 1.96 * error, rtol=1e-3)
     np.testing.assert_allclose(rating - low, 1.96 * error, rtol=1e-3)
+
+
+def test_rating_difference_interval_uses_the_ratings_correlation() -> None:
+    rating, covariance = two_player_results(40, 30, shared=True).fit_with_covariance(
+        prior=0
+    )
+    difference, low, high = rating_differences(rating, covariance)
+    # Centred ratings move in opposite directions, so the gap carries the
+    # logit's full standard error: double each rating's, not sqrt(2) times.
+    error = ELO_SCALE * np.sqrt(40 / 39 / (40 * 0.75 * 0.25))
+    assert difference[0, 1] == pytest.approx(rating[0] - rating[1])
+    np.testing.assert_allclose(high[0, 1] - difference[0, 1], 1.96 * error, rtol=1e-3)
+    np.testing.assert_allclose(difference[0, 1] - low[0, 1], 1.96 * error, rtol=1e-3)
+    np.testing.assert_allclose(np.diag(high - low), 0, atol=1e-9)
 
 
 @pytest.mark.parametrize('confidence', [-0.5, 0.0, 1.0, float('nan')])
