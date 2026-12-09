@@ -11,13 +11,15 @@ import optuna
 from optuna.trial import FrozenTrial, TrialState
 
 from flip_seven_bots.bots import Bot, BotSpec, DecisionBot, resolve
-from flip_seven_bots.game import Rules
+from flip_seven_bots.game import MAX_PLAYERS, Rules
 from flip_seven_bots.tournament import run_tournament
 
 _OPPONENTS = ('threshold-20', 'threshold-30', 'expected')
 _CANDIDATE = 'Decision'
 _BASELINE = (0.0, 0.0)
+_BASELINE_NAME = 'Baseline'
 _PARAMETERS = ('losing_aggression', 'winning_conservativeness')
+_VALIDATION_ALPHA = 0.05
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,6 +40,10 @@ class TrainingOptions:
         for name in ('trials', 'search_games', 'validation_games', 'finalists'):
             if getattr(self, name) < 1:
                 raise TrainingConfigurationError(f'{name} must be at least one')
+        if self.finalists >= MAX_PLAYERS:
+            raise TrainingConfigurationError(
+                f'finalists must be at most {MAX_PLAYERS - 1} to leave room for the baseline'
+            )
         if self.random_state == self.validation_random_state:
             raise TrainingConfigurationError(
                 'search and validation must use different random states'
@@ -57,6 +63,13 @@ class Rating:
     high: float
 
 
+def _decision_bot(params: tuple[float, float]) -> DecisionBot:
+    aggression, conservativeness = params
+    return DecisionBot(
+        losing_aggression=aggression, winning_conservativeness=conservativeness
+    )
+
+
 def evaluate(
     params: tuple[float, float],
     opponents: dict[str, BotSpec],
@@ -66,11 +79,8 @@ def evaluate(
     jobs: int,
     progress: bool,
 ) -> Rating:
-    aggression, conservativeness = params
     bots: dict[str, Bot | BotSpec] = dict(opponents)
-    bots[_CANDIDATE] = DecisionBot(
-        losing_aggression=aggression, winning_conservativeness=conservativeness
-    )
+    bots[_CANDIDATE] = _decision_bot(params)
     summary = run_tournament(
         bots,
         games=games,
@@ -94,6 +104,52 @@ def _completed_rating(trial: FrozenTrial) -> float:
     if value is None:
         raise ValueError(f'completed trial {trial.number} is missing its rating')
     return value
+
+
+def _validate_finalists(
+    finalists: Sequence[tuple[float, float]], options: TrainingOptions
+) -> tuple[float, float]:
+    if not finalists:
+        print('Validation skipped: no distinct nonbaseline finalists.')
+        return _BASELINE
+
+    candidates = {f'Finalist {i}': params for i, params in enumerate(finalists, 1)}
+    lineup = {_BASELINE_NAME: _BASELINE, **candidates}
+    confidence = 1 - _VALIDATION_ALPHA / len(candidates)
+    print(
+        f'Validation ({options.validation_games} games; '
+        f'{confidence:.2%} Bonferroni-adjusted intervals vs. baseline)',
+        flush=True,
+    )
+    for name, params in lineup.items():
+        print(f'{name}: {params}', flush=True)
+    result = run_tournament(
+        {name: _decision_bot(params) for name, params in lineup.items()},
+        games=options.validation_games,
+        rules=Rules(),
+        random_state=options.validation_random_state,
+        confidence=confidence,
+        jobs=options.jobs,
+        progress=not options.quiet,
+    )
+
+    best = 0.0
+    recommendation = _BASELINE
+    for name, params in candidates.items():
+        difference, low, high = result.differences.loc[
+            (name, _BASELINE_NAME), ['difference', 'difference_low', 'difference_high']
+        ].to_numpy(dtype=float)
+        if not (
+            isfinite(low)
+            and isfinite(difference)
+            and isfinite(high)
+            and low <= difference <= high
+        ):
+            raise ValueError(f'validation did not produce a finite interval for {name}')
+        print(f'{name} vs. baseline: {difference:+.1f} [{low:+.1f}, {high:+.1f}]')
+        if low > 0 and difference > best:
+            best, recommendation = difference, params
+    return recommendation
 
 
 def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
@@ -176,41 +232,17 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
         key=_completed_rating,
         reverse=True,
     )
-    finalists = {_BASELINE: None}
+    finalists: dict[tuple[float, float], None] = {}
     for trial in ranked:
-        if len(finalists) > options.finalists:
+        if len(finalists) == options.finalists:
             break
         params = (
             float(trial.params[_PARAMETERS[0]]),
             float(trial.params[_PARAMETERS[1]]),
         )
-        finalists[params] = None
-
-    def validate(params: tuple[float, float], index: int) -> Rating:
-        if not options.quiet:
-            print(f'Validation {index}/{len(finalists)}: {params}', file=sys.stderr)
-        rating = evaluate(
-            params,
-            opponents,
-            games=options.validation_games,
-            random_state=options.validation_random_state,
-            jobs=options.jobs,
-            progress=not options.quiet,
-        )
-        print(f'{params}: {rating.value:.1f} [{rating.low:.1f}, {rating.high:.1f}]')
-        return rating
-
-    print(f'Validation ({options.validation_games} games per candidate; 95% intervals)')
-    baseline = validate(_BASELINE, 1)
-    best = baseline
-    recommendation = _BASELINE
-    for index, params in enumerate(finalists, 1):
-        if params == _BASELINE:
-            continue
-        rating = validate(params, index)
-        if rating.low > baseline.high and rating.value > best.value:
-            best, recommendation = rating, params
-    return recommendation
+        if params != _BASELINE:
+            finalists[params] = None
+    return _validate_finalists(tuple(finalists), options)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

@@ -180,15 +180,19 @@ uses the same schedule and plays against Threshold 20, Threshold 30, and
 Expected Value. Optuna maximizes the fitted Bradley–Terry rating; the
 95% confidence bounds are stored with each trial, not used as the objective.
 
-The trainer then evaluates the three best distinct nonbaseline settings and
-`(0, 0)` on a separate shared schedule of 10,000 games per setting. It recommends
-the highest-rated finalist whose lower confidence bound exceeds the baseline's
-upper bound, a conservative screening rule; otherwise it recommends `(0, 0)`.
-The script prints the recommended TOML parameters and never changes the preset.
+The trainer then puts the three best distinct nonbaseline settings and
+`(0, 0)` at the same table for one 10,000-game tournament on a fresh schedule.
+It compares each finalist's rating directly with the baseline's, using
+Bonferroni-adjusted intervals for 95% family-wide confidence (98.33% intervals
+with three finalists). It recommends the highest-rated finalist whose lower
+bound for the difference is above zero, or `(0, 0)` if none qualifies.
+If there are no nonbaseline settings, validation is skipped.
+The script prints the recommended TOML parameters without changing the preset
+or running a follow-up tournament against the default opponents.
 
 Reuse `--storage` (default `decision-study.sqlite3`) to resume the search or
 increase `--trials` to extend it. Validation reruns on each invocation.
-Each search trial and validation candidate shows a game progress bar; use
+Each search trial and the finalist tournament show a game progress bar; use
 `--quiet` to hide the bars.
 Search trial headings and completion messages use the same `n/total` numbering,
 counting completed trials from the saved study when resuming.
