@@ -144,12 +144,32 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
         )
         trial.set_user_attr('rating_low', rating.low)
         trial.set_user_attr('rating_high', rating.high)
-        completed_count += 1
         return rating.value
+
+    def report_completion(study: optuna.Study, trial: FrozenTrial) -> None:
+        nonlocal completed_count
+        if trial.state is not TrialState.COMPLETE:
+            return
+        completed_count += 1
+        if not options.quiet:
+            print(
+                f'Search trial {completed_count}/{options.trials} finished: '
+                f'rating {_completed_rating(trial):.1f} (best {study.best_value:.1f})',
+                file=sys.stderr,
+            )
 
     if completed_count < options.trials:
         study.enqueue_trial(dict(zip(_PARAMETERS, _BASELINE)), skip_if_exists=True)
-        study.optimize(objective, n_trials=options.trials - completed_count)
+        verbosity = optuna.logging.get_verbosity()
+        optuna.logging.set_verbosity(max(verbosity, optuna.logging.WARNING))
+        try:
+            study.optimize(
+                objective,
+                n_trials=options.trials - completed_count,
+                callbacks=[report_completion],
+            )
+        finally:
+            optuna.logging.set_verbosity(verbosity)
 
     ranked = sorted(
         study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)),

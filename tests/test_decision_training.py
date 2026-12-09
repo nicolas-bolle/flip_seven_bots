@@ -59,6 +59,8 @@ def test_training_persists_trials_and_resumes_with_the_same_search_protocol(
     assert 'losing_aggression = 0.0\nwinning_conservativeness = 0.0' in first.stdout
     search, validation = first.stderr.split('Validation 1/1:')
     assert 'Search trial 1/1:' in search and '8/8' in search
+    assert 'Search trial 1/1 finished: rating ' in search
+    assert 'Trial 0 finished' not in search
     assert '6/6' in validation
 
     study = optuna.load_study(study_name='decision', storage=f'sqlite:///{storage}')
@@ -70,6 +72,8 @@ def test_training_persists_trials_and_resumes_with_the_same_search_protocol(
         text=True,
     )
     assert 'Search trial 2/2:' in resumed.stderr
+    assert 'Search trial 2/2 finished: rating ' in resumed.stderr
+    assert 'Trial 2 finished' not in resumed.stderr
     completed = study.get_trials(states=(optuna.trial.TrialState.COMPLETE,))
     baseline, candidate = completed
     assert baseline.params == {
