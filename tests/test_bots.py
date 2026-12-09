@@ -304,10 +304,50 @@ def test_decision_bot_gives_spare_second_chance_to_the_lowest_live_score() -> No
     assert DecisionBot().choose(game.view(1)) == Target(2)
 
 
-def test_decision_bot_takes_flip_three_when_it_improves_its_lead() -> None:
+def test_decision_bot_evaluates_a_small_flip_three_tree_exactly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_sample(view: GameView, rng: Random | None = None) -> Card:
+        pytest.fail('a small draw tree should not need sampling')
+
+    monkeypatch.setattr(GameView, 'draw', unexpected_sample)
     view = flip_three_for_seat_one(number(8), number(9), number(10))
     before = view.mark()
     assert DecisionBot().choose(view) == Target(1)
+    assert view.mark() == before
+
+
+def test_decision_bot_bounds_and_repeats_flip_three_sampling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = flip_three_for_seat_one(*(number(i) for i in (1, 2, 3, 5, 6, 8, 9, 10)))
+    before = view.mark()
+    deal = GameView.deal
+    draw = GameView.draw
+    exact_draws = 0
+    sampled: list[Card] = []
+
+    def count_exact(view: GameView, card: Card) -> None:
+        nonlocal exact_draws
+        exact_draws += 1
+        deal(view, card)
+
+    def track_sample(view: GameView, rng: Random | None = None) -> Card:
+        card = draw(view, rng)
+        sampled.append(card)
+        return card
+
+    monkeypatch.setattr(GameView, 'deal', count_exact)
+    monkeypatch.setattr(GameView, 'draw', track_sample)
+
+    assert DecisionBot().choose(view) == Target(1)
+    assert 0 < exact_draws <= 2 * 64
+    assert len(sampled) == 2 * 64 * 3  # All draws are safe for both targets.
+    assert view.mark() == before
+    first = sampled.copy()
+    sampled.clear()
+    assert DecisionBot().choose(view) == Target(1)
+    assert sampled == first
     assert view.mark() == before
 
 

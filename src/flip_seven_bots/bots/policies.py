@@ -6,7 +6,7 @@ decision, already narrowed by the caller, alongside the view. Lookahead runs
 inside ``view.trial()``, so the view is left as it was found.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from random import Random
 
 from flip_seven_bots.game import (
@@ -20,6 +20,9 @@ from flip_seven_bots.game import (
     Stay,
     TakeBonus,
 )
+
+_FLIP_EXACT_DRAW_BUDGET = 64
+_FLIP_SAMPLES = 64
 
 
 def first_legal(view: GameView) -> Move:
@@ -181,15 +184,21 @@ def best_flip_three_target(view: GameView, decision: ChooseTarget) -> Move:
         with view.trial():
             round_number = view.round_number
             view.apply(decision.choose(target))
-            scores = _flip_scores(view, target, round_number, remaining=3)
+            with view.trial():
+                scores = _exact_flip_scores(
+                    view, target, round_number, 3, iter(range(_FLIP_EXACT_DRAW_BUDGET))
+                )
+            if scores is None:
+                scores = _sampled_flip_scores(view, target, round_number)
             return _lead(scores, decision.player)
 
     return decision.choose(max(decision.targets, key=margin))
 
 
-def _flip_scores(
+def _flip_outcome(
     view: GameView, target: int, round_number: int, remaining: int
-) -> tuple[float, ...]:
+) -> tuple[float, ...] | None:
+    """Return live scores at the end of the flip, or None if another draw is due."""
     if isinstance(view.decision, FlipSevenBonus):
         view.apply(TakeBonus())
     result = view.last_round
@@ -208,19 +217,58 @@ def _flip_scores(
         view.apply(second_chance_target(view, pending))
     if view.card_for != target:
         return _live_scores(view)
+    return None
 
+
+def _exact_flip_scores(
+    view: GameView,
+    target: int,
+    round_number: int,
+    remaining: int,
+    budget: Iterator[int],
+) -> tuple[float, ...] | None:
+    """Enumerate weighted draw branches, or return None when the draw budget runs out."""
+    outcome = _flip_outcome(view, target, round_number, remaining)
+    if outcome is not None:
+        return outcome
     totals = [0.0] * len(view.players)
     copies = 0
     for card, count in view.next_cards():
+        if next(budget, None) is None:
+            return None
         with view.trial():
             view.deal(card)
-            scores = _flip_scores(view, target, round_number, remaining - 1)
+            scores = _exact_flip_scores(
+                view, target, round_number, remaining - 1, budget
+            )
+        if scores is None:
+            return None
         for seat, score in enumerate(scores):
             totals[seat] += count * score
         copies += count
     if not copies:
         raise ValueError('no cards are available to draw during Flip Three')
     return tuple(total / copies for total in totals)
+
+
+def _sampled_flip_scores(
+    view: GameView, target: int, round_number: int
+) -> tuple[float, ...]:
+    # Use the same random streams for every target, even if some flips stop early.
+    random_states = Random(0)
+    totals = [0.0] * len(view.players)
+    for _ in range(_FLIP_SAMPLES):
+        rng = Random(random_states.getrandbits(64))
+        with view.trial():
+            remaining = 3
+            outcome = _flip_outcome(view, target, round_number, remaining)
+            while outcome is None:
+                view.draw(rng)
+                remaining -= 1
+                outcome = _flip_outcome(view, target, round_number, remaining)
+        for seat, score in enumerate(outcome):
+            totals[seat] += score
+    return tuple(total / _FLIP_SAMPLES for total in totals)
 
 
 def _live_scores(view: GameView) -> tuple[float, ...]:

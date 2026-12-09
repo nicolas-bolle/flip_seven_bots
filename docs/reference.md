@@ -113,9 +113,12 @@ Lag and lead compare the bot to its highest-scoring opponent, divided by the
 game's target score and capped at 1. The bot freezes itself if it would stay;
 otherwise it freezes the eligible opponent with the highest live score. It
 gives a duplicate Second Chance to the eligible opponent with the lowest live
-score. For Flip Three it weights each possible sequence by the remaining card
-counts and chooses the target that maximizes its expected live score minus the
-highest opponent expected live score. The evaluation stops after the three
+score. For Flip Three it chooses the target that maximizes its expected live
+score minus the highest opponent expected live score. It evaluates a target
+exactly if its tree takes at most 64 simulated draws; otherwise it estimates
+scores using 64 reproducible sequences drawn without replacement. The
+approximation can pick a different target when scores are close.
+The evaluation stops after the three
 draws (or an early bust or Flip 7); it does not play out deferred actions or
 future turns. Tied targets use legal move order. Vengeance-only target choices
 prefer the first eligible opponent; card picks and Brutal bonus decisions use
