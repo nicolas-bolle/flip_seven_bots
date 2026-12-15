@@ -177,15 +177,18 @@ The trainer uses Optuna to search `losing_aggression` and
 `winning_conservativeness` over `[0, 100]`. By default it runs 30 trials of
 1,500 complete base-game games each, starting with `(0, 0)`. Every trial
 uses the same schedule and plays against Threshold 20, Threshold 30, and
-Expected Value. Optuna maximizes the fitted Bradley–Terry rating; the
-95% confidence bounds are stored with each trial, not used as the objective.
+Expected Value. Optuna maximizes the mean smoothed win margin
+(`sigmoid((my_score - best_opponent_score) / margin_scale)`, default scale 20
+points); the 95% confidence bounds and split-tie win rate are stored with each
+trial, not used as the objective.
 
 The trainer then puts the three best distinct nonbaseline settings and
 `(0, 0)` at the same table for one 10,000-game tournament on a fresh schedule.
-It compares each finalist's rating directly with the baseline's, using
-Bonferroni-adjusted intervals for 95% family-wide confidence (98.33% intervals
-with three finalists). It recommends the highest-rated finalist whose lower
-bound for the difference is above zero, or `(0, 0)` if none qualifies.
+It compares each finalist's split-tie win rate directly with the baseline's
+using paired per-game differences and Bonferroni-adjusted intervals for 95%
+family-wide confidence (98.33% intervals with three finalists). It recommends
+the finalist with the largest win-rate gain whose lower bound is above zero, or
+`(0, 0)` if none qualifies.
 If there are no nonbaseline settings, validation is skipped.
 The script prints the recommended TOML parameters without changing the preset
 or running a follow-up tournament against the default opponents.
@@ -196,9 +199,9 @@ Each search trial and the finalist tournament show a game progress bar; use
 `--quiet` to hide the bars.
 Search trial headings and completion messages use the same `n/total` numbering,
 counting completed trials from the saved study when resuming.
-Use a fresh study file if you change the bot code, search game count, search
-random state, or opponents. See `--help` for shorter smoke-run settings and
-the separate validation random state.
+Use a fresh study file if you change the bot code, search objective, margin
+scale, search game count, search random state, or opponents. See `--help` for
+shorter smoke-run settings and the separate validation random state.
 
 With the training dependency installed, Python callers running from the
 repository root can use `from bots.training.decision import TrainingOptions, train`.

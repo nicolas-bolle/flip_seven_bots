@@ -4,10 +4,13 @@ import argparse
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from math import isfinite
+from math import isfinite, sqrt
 from pathlib import Path
+from statistics import NormalDist
 
+import numpy as np
 import optuna
+import pandas as pd
 from optuna.trial import FrozenTrial, TrialState
 
 from flip_seven_bots.bots import Bot, BotSpec, DecisionBot, resolve
@@ -19,6 +22,9 @@ _CANDIDATE = 'Decision'
 _BASELINE = (0.0, 0.0)
 _BASELINE_NAME = 'Baseline'
 _PARAMETERS = ('losing_aggression', 'winning_conservativeness')
+_SEARCH_OBJECTIVE = 'smoothed_win_margin'
+_SEARCH_CONFIDENCE = 0.95
+_DEFAULT_MARGIN_SCALE = 20.0
 _VALIDATION_ALPHA = 0.05
 
 
@@ -31,6 +37,7 @@ class TrainingOptions:
     search_games: int = 1500
     validation_games: int = 10000
     finalists: int = 3
+    margin_scale: float = _DEFAULT_MARGIN_SCALE
     random_state: int = 42
     validation_random_state: int = 43
     jobs: int = -1
@@ -40,6 +47,8 @@ class TrainingOptions:
         for name in ('trials', 'search_games', 'validation_games', 'finalists'):
             if getattr(self, name) < 1:
                 raise TrainingConfigurationError(f'{name} must be at least one')
+        if not isfinite(self.margin_scale) or self.margin_scale <= 0:
+            raise TrainingConfigurationError('margin_scale must be finite and positive')
         if self.finalists >= MAX_PLAYERS:
             raise TrainingConfigurationError(
                 f'finalists must be at most {MAX_PLAYERS - 1} to leave room for the baseline'
@@ -57,7 +66,7 @@ class TrainingConfigurationError(ValueError):
 
 
 @dataclass(frozen=True)
-class Rating:
+class Estimate:
     value: float
     low: float
     high: float
@@ -70,39 +79,98 @@ def _decision_bot(params: tuple[float, float]) -> DecisionBot:
     )
 
 
+def _mean_interval(values: np.ndarray, *, confidence: float) -> Estimate:
+    if len(values) < 2:
+        raise ValueError('at least two games are required for an interval')
+    mean = float(values.mean())
+    se = float(values.std(ddof=1)) / sqrt(len(values))
+    margin = NormalDist().inv_cdf((1 + confidence) / 2) * se
+    low, high = mean - margin, mean + margin
+    if not (
+        isfinite(low) and isfinite(mean) and isfinite(high) and low <= mean <= high
+    ):
+        raise ValueError('tournament did not produce a finite estimate and interval')
+    return Estimate(mean, low, high)
+
+
+def smoothed_win_margin(
+    games: pd.DataFrame,
+    player: str,
+    *,
+    scale: float = _DEFAULT_MARGIN_SCALE,
+    confidence: float = _SEARCH_CONFIDENCE,
+) -> Estimate:
+    """Mean sigmoid((player_score - best_opponent_score) / scale) across games."""
+    if not isfinite(scale) or scale <= 0:
+        raise ValueError('scale must be finite and positive')
+    scores = games.pivot(index='game', columns='player', values='score')
+    if player not in scores.columns or len(scores.columns) < 2:
+        raise ValueError(f'missing score records for {player} and opponents')
+    candidate = scores[player].to_numpy(dtype=float)
+    best_opponent = scores.drop(columns=[player]).to_numpy(dtype=float).max(axis=1)
+    scaled = (candidate - best_opponent) / scale
+    positive = scaled >= 0
+    smoothed = np.empty_like(scaled, dtype=float)
+    smoothed[positive] = 1.0 / (1.0 + np.exp(-scaled[positive]))
+    exp_negative = np.exp(scaled[~positive])
+    smoothed[~positive] = exp_negative / (1.0 + exp_negative)
+    return _mean_interval(smoothed, confidence=confidence)
+
+
+def split_tie_wins(games: pd.DataFrame) -> pd.DataFrame:
+    """Per-game win credit for each player, splitting shared 1st-place ties evenly."""
+    is_first = games['place'].eq(1)
+    winners = is_first.groupby(games['game']).transform('sum')
+    credit = np.where(is_first, 1.0 / winners, 0.0)
+    return games.assign(_win_credit=credit).pivot(
+        index='game', columns='player', values='_win_credit'
+    )
+
+
+def paired_win_rate_difference(
+    games: pd.DataFrame,
+    player: str,
+    baseline: str,
+    *,
+    confidence: float,
+) -> Estimate:
+    """Paired split-tie win-rate difference (player minus baseline) with a normal CI."""
+    wins = split_tie_wins(games)
+    if player not in wins.columns or baseline not in wins.columns:
+        raise ValueError(f'missing game records for {player} or {baseline}')
+    diffs = (wins[player] - wins[baseline]).to_numpy(dtype=float)
+    return _mean_interval(diffs, confidence=confidence)
+
+
 def evaluate(
     params: tuple[float, float],
     opponents: dict[str, BotSpec],
     *,
     games: int,
+    margin_scale: float = _DEFAULT_MARGIN_SCALE,
     random_state: int,
     jobs: int,
     progress: bool,
-) -> Rating:
+) -> tuple[Estimate, float]:
     bots: dict[str, Bot | BotSpec] = dict(opponents)
     bots[_CANDIDATE] = _decision_bot(params)
-    summary = run_tournament(
+    result = run_tournament(
         bots,
         games=games,
         rules=Rules(),
         random_state=random_state,
         jobs=jobs,
         progress=progress,
-    ).summary
-    value, low, high = summary.loc[
-        _CANDIDATE, ['rating', 'rating_low', 'rating_high']
-    ].to_numpy(dtype=float)
-    if not (
-        isfinite(low) and isfinite(value) and isfinite(high) and low <= value <= high
-    ):
-        raise ValueError('tournament did not produce a finite rating and interval')
-    return Rating(float(value), float(low), float(high))
+    )
+    estimate = smoothed_win_margin(result.games, _CANDIDATE, scale=margin_scale)
+    win_rate = float(split_tie_wins(result.games)[_CANDIDATE].mean())
+    return estimate, win_rate
 
 
-def _completed_rating(trial: FrozenTrial) -> float:
+def _completed_score(trial: FrozenTrial) -> float:
     value = trial.value
     if value is None:
-        raise ValueError(f'completed trial {trial.number} is missing its rating')
+        raise ValueError(f'completed trial {trial.number} is missing its score')
     return value
 
 
@@ -118,7 +186,7 @@ def _validate_finalists(
     confidence = 1 - _VALIDATION_ALPHA / len(candidates)
     print(
         f'Validation ({options.validation_games} games; '
-        f'{confidence:.2%} Bonferroni-adjusted intervals vs. baseline)',
+        f'{confidence:.2%} Bonferroni-adjusted split-tie win-rate intervals vs. baseline)',
         flush=True,
     )
     for name, params in lineup.items():
@@ -136,19 +204,15 @@ def _validate_finalists(
     best = 0.0
     recommendation = _BASELINE
     for name, params in candidates.items():
-        difference, low, high = result.differences.loc[
-            (name, _BASELINE_NAME), ['difference', 'difference_low', 'difference_high']
-        ].to_numpy(dtype=float)
-        if not (
-            isfinite(low)
-            and isfinite(difference)
-            and isfinite(high)
-            and low <= difference <= high
-        ):
-            raise ValueError(f'validation did not produce a finite interval for {name}')
-        print(f'{name} vs. baseline: {difference:+.1f} [{low:+.1f}, {high:+.1f}]')
-        if low > 0 and difference > best:
-            best, recommendation = difference, params
+        estimate = paired_win_rate_difference(
+            result.games, name, _BASELINE_NAME, confidence=confidence
+        )
+        print(
+            f'{name} vs. baseline: {estimate.value:+.2%} '
+            f'[{estimate.low:+.2%}, {estimate.high:+.2%}]'
+        )
+        if estimate.low > 0 and estimate.value > best:
+            best, recommendation = estimate.value, params
     return recommendation
 
 
@@ -156,6 +220,8 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
     """Run the study and return the recommended (aggression, conservativeness)."""
     opponents = {name: resolve(name) for name in _OPPONENTS}
     protocol = {
+        'objective': _SEARCH_OBJECTIVE,
+        'margin_scale': options.margin_scale,
         'games': options.search_games,
         'random_state': options.random_state,
         'opponents': {name: bot.sha256 for name, bot in opponents.items()},
@@ -190,17 +256,19 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
                 f'Search trial {completed_count + 1}/{options.trials}: {params}',
                 file=sys.stderr,
             )
-        rating = evaluate(
+        estimate, win_rate = evaluate(
             params,
             opponents,
             games=options.search_games,
+            margin_scale=options.margin_scale,
             random_state=options.random_state,
             jobs=options.jobs,
             progress=not options.quiet,
         )
-        trial.set_user_attr('rating_low', rating.low)
-        trial.set_user_attr('rating_high', rating.high)
-        return rating.value
+        trial.set_user_attr('smoothed_win_margin_low', estimate.low)
+        trial.set_user_attr('smoothed_win_margin_high', estimate.high)
+        trial.set_user_attr('split_tie_win_rate', win_rate)
+        return estimate.value
 
     def report_completion(study: optuna.Study, trial: FrozenTrial) -> None:
         nonlocal completed_count
@@ -210,7 +278,8 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
         if not options.quiet:
             print(
                 f'Search trial {completed_count}/{options.trials} finished: '
-                f'rating {_completed_rating(trial):.1f} (best {study.best_value:.1f})',
+                f'smoothed win margin {_completed_score(trial):.4f} '
+                f'(best {study.best_value:.4f})',
                 file=sys.stderr,
             )
 
@@ -229,7 +298,7 @@ def train(options: TrainingOptions = TrainingOptions()) -> tuple[float, float]:
 
     ranked = sorted(
         study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)),
-        key=_completed_rating,
+        key=_completed_score,
         reverse=True,
     )
     finalists: dict[tuple[float, float], None] = {}
@@ -264,6 +333,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         type=int,
         default=defaults.finalists,
         help='number of nonbaseline settings to validate',
+    )
+    parser.add_argument(
+        '--margin-scale',
+        type=float,
+        default=defaults.margin_scale,
+        help='temperature (points) for the smoothed win-margin search objective',
     )
     parser.add_argument('--random-state', type=int, default=defaults.random_state)
     parser.add_argument(
