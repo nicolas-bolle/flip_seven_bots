@@ -244,10 +244,17 @@ worker processes (default `-1`: all CPUs, producing bit-identical results to
 distribution whose temperature falls linearly from `--tau-start` (default
 `0.06`, or `0.03` when warm-starting) to `--tau-end` over `--anneal-updates`
 updates (using `--explore-flip-samples`, default 16, during noisy `Flip Three`
-exploration while keeping 64 samples at inference). Half of training tables mix
-one or two learners with `decision`, `ev-bonus`, `expected`, `threshold-20`,
-`threshold-30`, and archived learner snapshots (saved every `--snapshot-every`
-updates, keeping `--archive-size`); the rest are majority or full self-play.
+exploration while keeping 64 samples at inference).
+
+Opponents come from `LEAGUE`, an ordered list of mostly `decision` with
+`threshold-30` and `threshold-20` mixed in; an `n`-player table uses its first
+`n - 1` entries (for 4 players: `decision`, `threshold-30`, `threshold-20`).
+30% of training tables seat one or two learners among a random subset of those
+opponents, so a single learner faces exactly that field. The other 70% are
+majority or full self-play, with any spare seats taken by archived learner
+snapshots (saved every `--snapshot-every` updates, keeping `--archive-size`),
+or by league opponents before the first snapshot. Changing `LEAGUE` or its
+bots makes existing checkpoints incompatible.
 
 States are recorded for each learner at decision points and clean round
 boundaries, matching the states queried by one-step lookahead. Targets blend
@@ -264,31 +271,23 @@ Checkpoints are written atomically to `--checkpoint` (default
 and at completion. Rerun with the same checkpoint and a larger `--updates` to
 continue; `--anneal-updates` keeps the exploration schedule fixed across
 resumptions, and changing protocol settings (including the table size and
-warm-start weights) raises an error. Every `--eval-every` updates (`0` to
-disable), the averaged model is scored on a fixed development schedule
-(`--development-games`, default 1,000, seeded from `--random-state`), keeping
-the top `--finalists` alongside the final averaged model.
-
-Only the single best development candidate is evaluated on held-out schedules
-(`--validation-random-state`), keeping held-out confidence intervals unbiased.
-Validation reports the paired split-tie win-rate and rating differences versus
-`decision` over `--validation-games` (default 5,000), passes the gate when both
-intervals are above zero, prints the selected `weights_N`, and optionally
-writes it into `--output FILE.toml`.
+warm-start weights) raises an error. At completion the trainer prints the
+averaged model's `weights_N` and, with `--output FILE.toml`, writes it into that
+bot file. The trainer does no evaluation; measure the result separately, for
+example with `flip7 tournament` against the opponents you care about.
 
 For a quick end-to-end smoke check:
 
 ```shell
 uv run --group training python bots/training/reinforcement.py \
   --players 3 --updates 2 --anneal-updates 4 --games-per-update 4 \
-  --eval-every 2 --development-games 2 --validation-games 6 \
   --checkpoint scratch/reinforcement-smoke.pt \
   --output scratch/reinforcement-smoke.toml --jobs 1 --quiet
 ```
 
 From Python (running from the repository root),
 `from bots.training.reinforcement import TrainingOptions, train` returns the
-selected weight tuple for `TrainingOptions.players` directly.
+trained weight tuple for `TrainingOptions.players` directly.
 
 ## Debug a game
 

@@ -1,5 +1,6 @@
 import copy
 import math
+from collections import Counter
 from pathlib import Path
 from random import Random
 from types import ModuleType
@@ -30,9 +31,6 @@ def small_options(training: ModuleType, tmp_path: Path, **changes: object):
         'games_per_update': 4,
         'snapshot_every': 2,
         'checkpoint_every': 2,
-        'eval_every': 2,
-        'development_games': 2,
-        'validation_games': 2,
         'jobs': 1,
         'quiet': True,
     }
@@ -136,20 +134,16 @@ def test_batch_targets_are_lambda_returns_of_the_target_model(
         ('updates', 0),
         ('anneal_updates', 0),
         ('games_per_update', 0),
-        ('development_games', 1),
-        ('validation_games', 1),
         ('td_lambda', 1.5),
         ('td_lambda', math.nan),
         ('ema_decay', 1.0),
         ('lr', 0.0),
         ('tau_end', math.nan),
-        ('eval_every', -1),
         ('players', 1),
         ('players', 11),
         ('init_players', 11),
         ('init', Path('bot.toml')),
         ('init_players', 3),
-        ('validation_random_state', 42),
         ('jobs', 0),
         ('output', Path('bot.pt')),
     ],
@@ -162,7 +156,7 @@ def test_options_reject_invalid_settings(
 
 
 def test_checkpoint_resume_matches_uninterrupted_training(
-    training: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    training: ModuleType, tmp_path: Path
 ) -> None:
     checkpoint = tmp_path / 'nested' / 'resume.pt'
     output = tmp_path / 'result.toml'
@@ -201,13 +195,9 @@ def test_checkpoint_resume_matches_uninterrupted_training(
     assert left['update'] == right['update'] == 4
     assert left['rng'] == right['rng']
     assert left['archive'] == right['archive']
-    assert left['finalists'] == right['finalists']
     for key in ('model', 'target'):
         for param_name in left[key]:
             assert training.torch.equal(left[key][param_name], right[key][param_name])
-
-    report = capsys.readouterr().out
-    assert 'Held-out validation vs. Decision, 2 players' in report
 
 
 def test_corrupt_checkpoint_raises_configuration_error(
@@ -247,8 +237,7 @@ def test_command_line_prints_params_and_reports_bad_options(
     checkpoint = tmp_path / 'checkpoint.pt'
     common = [
         '--checkpoint', str(checkpoint), '--updates', '1', '--anneal-updates', '2',
-        '--games-per-update', '2', '--players', '2', '--eval-every', '0',
-        '--validation-games', '2', '--jobs', '1', '--quiet',
+        '--games-per-update', '2', '--players', '2', '--jobs', '1', '--quiet',
     ]  # fmt: skip
     training.main(common)
     out = capsys.readouterr().out
@@ -290,3 +279,36 @@ def test_warm_start_seeds_from_the_chosen_size_and_output_keeps_other_sizes(
         training.TrainingConfigurationError, match='incompatible.*initial_weights'
     ):
         training.train(small_options(training, tmp_path, updates=4))
+
+
+def test_planned_games_use_the_truncated_league_or_snapshots(
+    training: ModuleType, tmp_path: Path
+) -> None:
+    options = small_options(training, tmp_path, players=5)
+    league = [resolve(name) for name in training.LEAGUE[:4]]
+    league_names = Counter(spec.name for spec in league)
+    zeros = ReinforcementBot.zero()
+    learner = BotSpec.from_bot(zeros, name='Learner')
+    snapshot = BotSpec.from_bot(zeros, name='Snapshot')
+    rng = Random(0)
+    mixed = 0
+    for snapshots in ([snapshot], []):
+        for _ in range(300):
+            task = training._plan_league_game(
+                rng, options, 0.05, learner, league, snapshots
+            )
+            others = [
+                spec.name
+                for seat, spec in enumerate(task.factories)
+                if seat not in task.learners
+            ]
+            assert all(task.factories[seat] is learner for seat in task.learners)
+            if len(task.learners) <= 2:
+                mixed += 1
+                assert Counter(others) <= league_names
+                assert len(others) == 5 - len(task.learners)
+            elif snapshots:
+                assert set(others) <= {'Snapshot'}
+            else:
+                assert Counter(others).keys() <= league_names.keys()
+    assert 0.2 < mixed / 600 < 0.4
