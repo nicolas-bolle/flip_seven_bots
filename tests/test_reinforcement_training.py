@@ -32,9 +32,7 @@ def small_options(training: ModuleType, tmp_path: Path, **changes: object):
         'checkpoint_every': 2,
         'eval_every': 2,
         'development_games': 2,
-        'table_sizes': (2, 5),
         'validation_games': 2,
-        'size_games': 2,
         'jobs': 1,
         'quiet': True,
     }
@@ -58,33 +56,16 @@ def test_td_lambda_returns(
     assert training.td_lambda_returns([], terminal, td_lambda) == []
 
 
-def test_model_folds_shared_and_per_size_weights(training: ModuleType) -> None:
-    torch = pytest.importorskip('torch')
-
-    model = training.HierarchicalValueModel(torch.Generator().manual_seed(0))
-    with torch.no_grad():
-        model.delta[3] = 1.0
-    folded = model.export()
-    assert len(folded) == 9
-    assert folded[3] == pytest.approx([w + 1.0 for w in model.shared.tolist()])
-    assert folded[0] == pytest.approx(model.shared.tolist())
-    features = torch.arange(NUM_FEATURES, dtype=torch.float32).repeat(2, 1)
-    logits = model(features, torch.tensor([0, 3]))
-    for logit, row in zip(logits.tolist(), (folded[0], folded[3])):
-        assert logit == pytest.approx(sum(w * i for i, w in enumerate(row)), rel=1e-4)
-
-
 def test_target_model_moves_toward_the_model(training: ModuleType) -> None:
     torch = pytest.importorskip('torch')
 
-    model = training.HierarchicalValueModel()
+    model = training.ValueModel()
     target = copy.deepcopy(model)
     with torch.no_grad():
-        model.shared += 1.0
-    before = target.shared.clone()
+        model.weights += 1.0
+    before = target.weights.clone()
     training.update_target(target, model, 0.75)
-    assert torch.allclose(target.shared, before + 0.25)
-    assert torch.equal(target.delta, model.delta)
+    assert torch.allclose(target.weights, before + 0.25)
 
 
 def test_exploration_follows_the_values_as_the_temperature_falls(
@@ -138,19 +119,14 @@ def test_training_games_record_decision_and_round_boundary_states(
 def test_batch_targets_are_lambda_returns_of_the_target_model(
     training: ModuleType,
 ) -> None:
-    torch = pytest.importorskip('torch')
-
     episode = training.Episode(
         3, (0, 1), {0: [(1.0,) + (0.0,) * 14] * 3, 2: [(1.0,) + (0.0,) * 14] * 2}
     )
-    target = training.HierarchicalValueModel()
-    with torch.no_grad():
-        target.shared.zero_()
-    features, sizes, targets = training.build_batch([episode], target, 1.0)
+    target = training.ValueModel(initial=(0.0,) * NUM_FEATURES)
+    features, targets = training.build_batch([episode], target, 1.0)
     assert features.shape == (5, NUM_FEATURES)
-    assert sizes.tolist() == [1] * 5
     assert targets.tolist() == [0.5, 0.5, 0.5, 0.0, 0.0]
-    _, _, bootstrapped = training.build_batch([episode], target, 0.0)
+    _, bootstrapped = training.build_batch([episode], target, 0.0)
     assert bootstrapped.tolist() == [0.5, 0.5, 0.5, 0.5, 0.0]
 
 
@@ -162,17 +138,17 @@ def test_batch_targets_are_lambda_returns_of_the_target_model(
         ('games_per_update', 0),
         ('development_games', 1),
         ('validation_games', 1),
-        ('size_games', 1),
         ('td_lambda', 1.5),
         ('td_lambda', math.nan),
         ('ema_decay', 1.0),
         ('lr', 0.0),
         ('tau_end', math.nan),
-        ('delta_l2', -1.0),
         ('eval_every', -1),
-        ('table_sizes', ()),
-        ('table_sizes', (1, 2)),
-        ('table_sizes', (2, 11)),
+        ('players', 1),
+        ('players', 11),
+        ('init_players', 11),
+        ('init', Path('bot.toml')),
+        ('init_players', 3),
         ('validation_random_state', 42),
         ('jobs', 0),
         ('output', Path('bot.pt')),
@@ -193,8 +169,7 @@ def test_checkpoint_resume_matches_uninterrupted_training(
 
     first = training.train(small_options(training, tmp_path, checkpoint=checkpoint))
     assert checkpoint.is_file()
-    assert set(first) == {f'weights_{size}' for size in range(2, 11)}
-    assert isinstance(ReinforcementBot(**first), ReinforcementBot)
+    assert len(first) == NUM_FEATURES
 
     with pytest.raises(
         training.TrainingConfigurationError, match='incompatible.*td_lambda'
@@ -219,7 +194,7 @@ def test_checkpoint_resume_matches_uninterrupted_training(
         small_options(training, tmp_path, checkpoint=uninterrupted_path, updates=4)
     )
     assert resumed == uninterrupted
-    assert BotSpec.load(output).params == resumed
+    assert BotSpec.load(output).params['weights_2'] == resumed
 
     left = training.torch.load(checkpoint, weights_only=True)
     right = training.torch.load(uninterrupted_path, weights_only=True)
@@ -232,8 +207,7 @@ def test_checkpoint_resume_matches_uninterrupted_training(
             assert training.torch.equal(left[key][param_name], right[key][param_name])
 
     report = capsys.readouterr().out
-    assert 'Held-out validation' in report
-    assert '5 players (default league + candidate)' in report
+    assert 'Held-out validation vs. Decision, 2 players' in report
 
 
 def test_corrupt_checkpoint_raises_configuration_error(
@@ -273,14 +247,46 @@ def test_command_line_prints_params_and_reports_bad_options(
     checkpoint = tmp_path / 'checkpoint.pt'
     common = [
         '--checkpoint', str(checkpoint), '--updates', '1', '--anneal-updates', '2',
-        '--games-per-update', '2', '--table-sizes', '2', '--eval-every', '0',
-        '--validation-games', '2', '--size-games', '2', '--jobs', '1', '--quiet',
+        '--games-per-update', '2', '--players', '2', '--eval-every', '0',
+        '--validation-games', '2', '--jobs', '1', '--quiet',
     ]  # fmt: skip
     training.main(common)
     out = capsys.readouterr().out
     assert '[params]' in out
-    assert 'weights_10 = [' in out
+    assert 'weights_2 = [' in out
+    assert 'weights_3' not in out
 
     with pytest.raises(SystemExit):
         training.main([*common, '--td-lambda', '0.1'])
     assert 'incompatible checkpoint settings' in capsys.readouterr().err
+
+
+def test_warm_start_seeds_from_the_chosen_size_and_output_keeps_other_sizes(
+    training: ModuleType, tmp_path: Path
+) -> None:
+    bot_file = tmp_path / 'bot.toml'
+    seed = tuple(0.01 * i for i in range(NUM_FEATURES))
+    untouched = (0.5,) * NUM_FEATURES
+    by_size = [untouched] * 9
+    by_size[1] = seed
+    BotSpec.from_bot(ReinforcementBot.from_weights(by_size), name='Mine').dump(bot_file)
+    options = small_options(
+        training, tmp_path, init=bot_file, init_players=3, output=bot_file
+    )
+    assert options.effective_tau_start == training.WARM_TAU_START
+    initial = training.initial_weights(options)
+    assert initial == seed
+    model = training._new_run(options, initial).model
+    assert model.export() == pytest.approx(seed)
+
+    trained = training.train(options)
+    saved = BotSpec.load(bot_file)
+    assert saved.name == 'Mine'
+    assert saved.params['weights_2'] == trained
+    assert saved.params['weights_3'] == seed
+    assert saved.params['weights_10'] == untouched
+
+    with pytest.raises(
+        training.TrainingConfigurationError, match='incompatible.*initial_weights'
+    ):
+        training.train(small_options(training, tmp_path, updates=4))

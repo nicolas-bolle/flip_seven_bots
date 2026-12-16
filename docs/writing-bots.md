@@ -216,78 +216,79 @@ arguments; `TrainingOptions` fields match the command-line options.
 
 ## Train ReinforcementBot
 
-From the repository root, run the default basic training (~35–45 minutes on a
-6-core / 12-thread CPU):
+Each run trains the weights for one table size (`--players`, default 2) and
+replaces only that size's `weights_N` in the `--output` bot file, creating the
+file with zero weights for the other sizes if it is missing. Train each size
+separately, optionally warm-starting from a size already trained with
+`--init FILE.toml --init-players M` (both required together; `FILE` may be the
+same as `--output`). From the repository root:
 
 ```shell
+preset=src/flip_seven_bots/bots/presets/reinforcement.toml
 uv run --group training python bots/training/reinforcement.py \
-  --output src/flip_seven_bots/bots/presets/reinforcement.toml
-```
-
-For a longer, in-depth run (~6–7 hours on a 6-core / 12-thread CPU):
-
-```shell
-uv run --group training python bots/training/reinforcement.py \
-  --updates 5000 --anneal-updates 5000 \
-  --validation-games 10000 --size-games 3000 \
-  --checkpoint reinforcement-deep.pt \
-  --output src/flip_seven_bots/bots/presets/reinforcement.toml
+  --players 2 --output $preset
+for n in 3 4 5 6 7 8 9 10; do
+  uv run --group training python bots/training/reinforcement.py \
+    --players $n --init $preset --init-players $((n - 1)) --output $preset
+done
 ```
 
 The trainer uses PyTorch from the optional `training` group (CPU wheel on
 Linux) to learn the win-probability model behind `ReinforcementBot` via
-`TD(lambda)` value learning. Each update plays `--games-per-update` (default
-128) base-game matches across `--table-sizes` (default `2..10`) in parallel
-across `--jobs` `torch`-free worker processes (default `-1`: all CPUs, producing
-bit-identical results to `--jobs 1`). Learner seats explore via a Boltzmann
-distribution whose temperature falls linearly from `--tau-start` to `--tau-end`
-over `--anneal-updates` updates (using `--explore-flip-samples`, default 16,
-during noisy `Flip Three` exploration while keeping 64 samples at inference).
-Half of training tables mix one or two learners with `decision`, `ev-bonus`,
-`expected`, `threshold-20`, `threshold-30`, and archived learner snapshots
-(saved every `--snapshot-every` updates, keeping `--archive-size`); the rest
-are majority or full self-play.
+`TD(lambda)` value learning. Each update plays `--games-per-update` base-game
+matches at the chosen table size in parallel across `--jobs` `torch`-free
+worker processes (default `-1`: all CPUs, producing bit-identical results to
+`--jobs 1`). The default scales with table size, from 256 games at 2 players to
+64 at 10, keeping about 17,500 table states per update
+(`DEFAULT_GAMES_PER_UPDATE`). Learner seats explore via a Boltzmann
+distribution whose temperature falls linearly from `--tau-start` (default
+`0.06`, or `0.03` when warm-starting) to `--tau-end` over `--anneal-updates`
+updates (using `--explore-flip-samples`, default 16, during noisy `Flip Three`
+exploration while keeping 64 samples at inference). Half of training tables mix
+one or two learners with `decision`, `ev-bonus`, `expected`, `threshold-20`,
+`threshold-30`, and archived learner snapshots (saved every `--snapshot-every`
+updates, keeping `--archive-size`); the rest are majority or full self-play.
 
 States are recorded for each learner at decision points and clean round
 boundaries, matching the states queried by one-step lookahead. Targets blend
 one-step bootstrap predictions from an exponential moving-average target model
 (`--ema-decay`) with terminal split-tie win credit (`1/k` for a `k`-way tie)
-using `--td-lambda` (default `0.97`, since `lambda` steps per decision rather
-than per round). The model learns one shared 15-feature vector plus L2-penalized
-per-table-size offsets (`--delta-l2`), then folds them into flat `weights_2`
-through `weights_10` tuples rounded to six significant digits.
+using `--td-lambda`. Because `lambda` decays once per recorded state and a
+round records about four states per player, the default depends on table size
+(`DEFAULT_TD_LAMBDA`: `0.97` at 2 players up to `0.994` at 10), keeping the
+`1 / (1 - lambda)` horizon near four rounds. The model is a single 15-feature
+logistic weight vector, rounded to six significant digits on output.
 
 Checkpoints are written atomically to `--checkpoint` (default
-`reinforcement-checkpoint.pt`, git-ignored) every `--checkpoint-every` updates
+`reinforcement-<players>p.pt`, git-ignored) every `--checkpoint-every` updates
 and at completion. Rerun with the same checkpoint and a larger `--updates` to
 continue; `--anneal-updates` keeps the exploration schedule fixed across
-resumptions, and changing protocol settings raises an error. Every
-`--eval-every` updates (`0` to disable), the averaged model is scored on fixed
-development schedules (`--development-games`, seeded from `--random-state`),
-keeping the top `--finalists` alongside the final averaged model.
+resumptions, and changing protocol settings (including the table size and
+warm-start weights) raises an error. Every `--eval-every` updates (`0` to
+disable), the averaged model is scored on a fixed development schedule
+(`--development-games`, default 1,000, seeded from `--random-state`), keeping
+the top `--finalists` alongside the final averaged model.
 
 Only the single best development candidate is evaluated on held-out schedules
 (`--validation-random-state`), keeping held-out confidence intervals unbiased.
-Validation reports paired split-tie win-rate and rating differences versus
-`decision` at every requested table size (`--validation-games`, default 5,000,
-at the 2-player and 5-player headline gates; `--size-games`, default 1,500, at
-the remaining sizes), prints the selected `[params]`, and optionally writes a
-complete bot file to `--output FILE.toml`.
+Validation reports the paired split-tie win-rate and rating differences versus
+`decision` over `--validation-games` (default 5,000), passes the gate when both
+intervals are above zero, prints the selected `weights_N`, and optionally
+writes it into `--output FILE.toml`.
 
 For a quick end-to-end smoke check:
 
 ```shell
 uv run --group training python bots/training/reinforcement.py \
-  --updates 2 --anneal-updates 4 --games-per-update 4 \
-  --eval-every 2 --development-games 2 \
-  --validation-games 6 --size-games 4 \
+  --players 3 --updates 2 --anneal-updates 4 --games-per-update 4 \
+  --eval-every 2 --development-games 2 --validation-games 6 \
   --checkpoint scratch/reinforcement-smoke.pt \
   --output scratch/reinforcement-smoke.toml --jobs 1 --quiet
 ```
 
 From Python (running from the repository root),
 `from bots.training.reinforcement import TrainingOptions, train` returns the
-`weights_2..weights_10` dictionary directly.
+selected weight tuple for `TrainingOptions.players` directly.
 
 ## Debug a game
 

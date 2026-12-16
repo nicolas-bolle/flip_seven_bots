@@ -1,4 +1,8 @@
-"""Train ReinforcementBot by TD(lambda) value learning from self-play and league games."""
+"""Train one table size of ReinforcementBot by TD(lambda) from self-play and league games.
+
+Each run trains the weights for a single player count. Run it once per table
+size, optionally warm-starting from another size's trained weights.
+"""
 
 import argparse
 import copy
@@ -44,14 +48,15 @@ from flip_seven_bots.game import (
 from flip_seven_bots.tournament import TournamentResult, run_tournament
 
 __all__ = [
+    'DEFAULT_GAMES_PER_UPDATE',
+    'DEFAULT_TD_LAMBDA',
     'Episode',
     'Estimate',
     'GameTask',
-    'HierarchicalValueModel',
-    'SizeReport',
     'TrainingConfigurationError',
     'TrainingOptions',
     'ValidationReport',
+    'ValueModel',
     'build_batch',
     'explore',
     'main',
@@ -76,16 +81,51 @@ _VALIDATION_FILLERS = (
 )
 _CANDIDATE = 'Reinforcement'
 _BASELINE = 'Decision'
-_DEFAULT_LEAGUE_SIZE = 5
-_HEADLINE_SIZES = frozenset((2, _DEFAULT_LEAGUE_SIZE))
 _SIGNIFICANT_DIGITS = 6
 _CONFIDENCE = 0.95
-_PROTOCOL_VERSION = 1
+_PROTOCOL_VERSION = 2
 _INIT_SCALE = 0.01
-_SIZE_COUNT = MAX_PLAYERS_PER_GAME - MIN_PLAYERS_PER_GAME + 1
 _ALL_SIZES = tuple(range(MIN_PLAYERS_PER_GAME, MAX_PLAYERS_PER_GAME + 1))
 
+DEFAULT_TD_LAMBDA: dict[int, float] = {
+    2: 0.97,
+    3: 0.98,
+    4: 0.985,
+    5: 0.988,
+    6: 0.99,
+    7: 0.991,
+    8: 0.992,
+    9: 0.993,
+    10: 0.994,
+}
+"""Default ``td_lambda`` by player count.
+
+``lambda`` decays once per recorded state, and a round records about four
+states per player, so these keep the ``1 / (1 - lambda)`` horizon near four
+rounds at every table size: ``0.97 ** (7.8 / states_per_round)``.
+"""
+
+DEFAULT_GAMES_PER_UPDATE: dict[int, int] = {
+    2: 256,
+    3: 184,
+    4: 144,
+    5: 120,
+    6: 104,
+    7: 88,
+    8: 80,
+    9: 72,
+    10: 64,
+}
+"""Default ``games_per_update`` by player count, about 17,500 table states each."""
+
+COLD_TAU_START = 0.06
+"""Default ``tau_start`` when training from small random weights."""
+
+WARM_TAU_START = 0.03
+"""Default ``tau_start`` when warm-starting from trained weights."""
+
 type Weights = dict[str, tuple[float, ...]]
+type Vector = tuple[float, ...]
 
 
 class TrainingConfigurationError(ValueError):
@@ -94,36 +134,81 @@ class TrainingConfigurationError(ValueError):
 
 @dataclass(frozen=True, kw_only=True)
 class TrainingOptions:
-    """Settings shared by Python callers and the command line."""
+    """Settings shared by Python callers and the command line.
 
-    checkpoint: Path = Path('reinforcement-checkpoint.pt')
+    ``None`` for ``checkpoint``, ``td_lambda``, ``games_per_update``, or
+    ``tau_start`` picks a default for ``players``; see the matching
+    ``effective_*`` properties.
+    """
+
+    players: int = 2
+    init: Path | None = None
+    """Bot file to warm-start from; requires ``init_players``."""
+    init_players: int | None = None
+    """Which table size's weights in ``init`` to start from."""
+    checkpoint: Path | None = None
     output: Path | None = None
+    """Bot file whose ``weights_{players}`` is replaced, or created if missing."""
     updates: int = 500
     anneal_updates: int = 500
-    games_per_update: int = 128
-    td_lambda: float = 0.97
+    games_per_update: int | None = None
+    td_lambda: float | None = None
     lr: float = 0.01
     batch_size: int = 4096
-    delta_l2: float = 1e-3
     ema_decay: float = 0.99
-    tau_start: float = 0.06
+    tau_start: float | None = None
     tau_end: float = 0.01
     explore_flip_samples: int = 16
     snapshot_every: int = 20
     archive_size: int = 8
     checkpoint_every: int = 10
     eval_every: int = 100
-    development_games: int = 200
+    development_games: int = 1_000
     finalists: int = 3
-    table_sizes: tuple[int, ...] = _ALL_SIZES
     validation_games: int = 5_000
-    size_games: int = 1_500
     random_state: int = 42
     validation_random_state: int = 43
     jobs: int = -1
     quiet: bool = False
 
+    @property
+    def effective_checkpoint(self) -> Path:
+        if self.checkpoint is not None:
+            return self.checkpoint
+        return Path(f'reinforcement-{self.players}p.pt')
+
+    @property
+    def effective_td_lambda(self) -> float:
+        if self.td_lambda is not None:
+            return self.td_lambda
+        return DEFAULT_TD_LAMBDA[self.players]
+
+    @property
+    def effective_games_per_update(self) -> int:
+        if self.games_per_update is not None:
+            return self.games_per_update
+        return DEFAULT_GAMES_PER_UPDATE[self.players]
+
+    @property
+    def effective_tau_start(self) -> float:
+        if self.tau_start is not None:
+            return self.tau_start
+        return COLD_TAU_START if self.init is None else WARM_TAU_START
+
     def __post_init__(self) -> None:
+        for name in ('players', 'init_players'):
+            value = getattr(self, name)
+            if value is not None and not (
+                MIN_PLAYERS_PER_GAME <= value <= MAX_PLAYERS_PER_GAME
+            ):
+                raise TrainingConfigurationError(
+                    f'{name} must be from {MIN_PLAYERS_PER_GAME} '
+                    f'to {MAX_PLAYERS_PER_GAME}'
+                )
+        if (self.init is None) != (self.init_players is None):
+            raise TrainingConfigurationError(
+                'init and init_players must be given together'
+            )
         for name in (
             'updates',
             'anneal_updates',
@@ -135,31 +220,22 @@ class TrainingOptions:
             'checkpoint_every',
             'finalists',
         ):
-            if getattr(self, name) < 1:
+            value = getattr(self, name)
+            if value is not None and value < 1:
                 raise TrainingConfigurationError(f'{name} must be at least one')
         if self.eval_every < 0:
             raise TrainingConfigurationError('eval_every must not be negative')
-        for name in ('development_games', 'validation_games', 'size_games'):
+        for name in ('development_games', 'validation_games'):
             if getattr(self, name) < 2:
                 raise TrainingConfigurationError(f'{name} must be at least two')
-        if not 0.0 <= self.td_lambda <= 1.0:
+        if self.td_lambda is not None and not 0.0 <= self.td_lambda <= 1.0:
             raise TrainingConfigurationError('td_lambda must be between 0 and 1')
         if not 0.0 <= self.ema_decay < 1.0:
             raise TrainingConfigurationError('ema_decay must be in [0, 1)')
         for name in ('lr', 'tau_start', 'tau_end'):
             value = getattr(self, name)
-            if not math.isfinite(value) or value <= 0:
+            if value is not None and (not math.isfinite(value) or value <= 0):
                 raise TrainingConfigurationError(f'{name} must be finite and positive')
-        if not math.isfinite(self.delta_l2) or self.delta_l2 < 0:
-            raise TrainingConfigurationError('delta_l2 must be finite and nonnegative')
-        if not self.table_sizes or any(
-            not MIN_PLAYERS_PER_GAME <= size <= MAX_PLAYERS_PER_GAME
-            for size in self.table_sizes
-        ):
-            raise TrainingConfigurationError(
-                f'table_sizes must be from {MIN_PLAYERS_PER_GAME} '
-                f'to {MAX_PLAYERS_PER_GAME}'
-            )
         if self.random_state == self.validation_random_state:
             raise TrainingConfigurationError(
                 'training and validation must use different random states'
@@ -169,7 +245,7 @@ class TrainingOptions:
         if self.output is not None:
             if self.output.suffix != '.toml':
                 raise TrainingConfigurationError('output must end in .toml')
-            if self.output.resolve() == self.checkpoint.resolve():
+            if self.output.resolve() == self.effective_checkpoint.resolve():
                 raise TrainingConfigurationError(
                     'output and checkpoint must be different files'
                 )
@@ -178,31 +254,28 @@ class TrainingOptions:
 # Value model and TD(lambda) targets.
 
 
-class HierarchicalValueModel(nn.Module):
-    """Win logits whose weights for each table size are ``shared + delta[size]``."""
+class ValueModel(nn.Module):
+    """Win logits from one table size's ``NUM_FEATURES`` weights."""
 
-    def __init__(self, generator: torch.Generator | None = None) -> None:
+    def __init__(
+        self,
+        generator: torch.Generator | None = None,
+        initial: Sequence[float] | None = None,
+    ) -> None:
         super().__init__()
-        self.shared = nn.Parameter(
-            _INIT_SCALE * torch.randn(NUM_FEATURES, generator=generator)
-        )
-        self.delta = nn.Parameter(torch.zeros(_SIZE_COUNT, NUM_FEATURES))
+        if initial is None:
+            weights = _INIT_SCALE * torch.randn(NUM_FEATURES, generator=generator)
+        else:
+            weights = torch.tensor(list(initial), dtype=torch.float32)
+        self.weights = nn.Parameter(weights)
 
-    def weights(self) -> Tensor:
-        """The weights of every table size, shape ``(sizes, features)``."""
-        return self.shared + self.delta
+    def forward(self, features: Tensor) -> Tensor:
+        """Logits for ``(states, features)``."""
+        return features @ self.weights
 
-    def forward(self, features: Tensor, size_index: Tensor) -> Tensor:
-        """Logits for ``(states, features)`` and each state's table size minus two."""
-        # Gather one logit per row rather than indexing weight rows with
-        # repeated sizes, avoiding order-dependent CPU scatter-add gradients.
-        logits = features @ self.weights().T
-        return logits.gather(1, size_index[:, None]).squeeze(1)
-
-    def export(self) -> list[list[float]]:
-        """The folded weights of each table size, from two players up."""
+    def export(self) -> Vector:
         with torch.no_grad():
-            return self.weights().detach().tolist()
+            return tuple(self.weights.detach().tolist())
 
 
 def update_target(target: nn.Module, model: nn.Module, decay: float) -> None:
@@ -234,28 +307,60 @@ def td_lambda_returns(
 # Rollout task planning and batch assembly.
 
 
-def _weights_dict(by_size: Sequence[Sequence[float]]) -> Weights:
-    return {
-        f'weights_{size}': tuple(float(w) for w in row)
-        for size, row in zip(_ALL_SIZES, by_size, strict=True)
-    }
+def _rounded(weights: Sequence[float]) -> Vector:
+    return tuple(float(f'{w:.{_SIGNIFICANT_DIGITS}g}') for w in weights)
 
 
-def _rounded(by_size: Sequence[Sequence[float]]) -> Weights:
-    return {
-        f'weights_{size}': tuple(float(f'{w:.{_SIGNIFICANT_DIGITS}g}') for w in row)
-        for size, row in zip(_ALL_SIZES, by_size, strict=True)
-    }
+def _params(players: int, weights: Sequence[float]) -> Weights:
+    """Bot parameters with ``weights`` at ``players``; other sizes are never consulted."""
+    zeros = (0.0,) * NUM_FEATURES
+    params = {f'weights_{size}': zeros for size in _ALL_SIZES}
+    params[f'weights_{players}'] = tuple(float(w) for w in weights)
+    return params
 
 
-def _bot_spec(params: Weights) -> BotSpec:
-    return BotSpec(_CANDIDATE, ReinforcementBot, dict(params))
+def _bot_spec(players: int, weights: Sequence[float]) -> BotSpec:
+    return BotSpec(_CANDIDATE, ReinforcementBot, dict(_params(players, weights)))
+
+
+def _load_bot_file(path: Path) -> BotSpec:
+    try:
+        spec = BotSpec.load(path)
+    except ValueError as error:
+        raise TrainingConfigurationError(str(error)) from error
+    if spec.bot_type is not ReinforcementBot:
+        raise TrainingConfigurationError(f'{path}: not a reinforcement bot file')
+    return spec
+
+
+def initial_weights(options: TrainingOptions) -> Vector | None:
+    """The ``init_players`` weights of the ``init`` bot file, if warm-starting."""
+    if options.init is None:
+        return None
+    spec = _load_bot_file(options.init)
+    return cast('Vector', spec.params[f'weights_{options.init_players}'])
+
+
+def write_output(path: Path, players: int, weights: Sequence[float]) -> None:
+    """Replace ``weights_{players}`` in the bot file at ``path``, keeping other sizes.
+
+    A missing file is created with zero weights for the other sizes.
+    """
+    params: dict[str, object]
+    if path.exists():
+        existing = _load_bot_file(path)
+        name, params = existing.name, dict(existing.params)
+    else:
+        name, params = _CANDIDATE, dict[str, object](_params(players, weights))
+    params[f'weights_{players}'] = tuple(float(w) for w in weights)
+    BotSpec(name, ReinforcementBot, params).dump(path)
 
 
 def _tau(options: TrainingOptions, update: int) -> float:
     """Exploration temperature, falling linearly over ``anneal_updates``."""
     progress = min(1.0, update / max(1, options.anneal_updates - 1))
-    return options.tau_start + progress * (options.tau_end - options.tau_start)
+    start = options.effective_tau_start
+    return start + progress * (options.tau_end - start)
 
 
 def _worker_count(jobs: int, games: int) -> int:
@@ -274,7 +379,7 @@ def _plan_league_game(
     learner_spec: BotSpec,
     league: Sequence[BotSpec],
 ) -> GameTask:
-    count = rng.choice(options.table_sizes)
+    count = options.players
     if rng.random() < 0.5:
         learner_count = rng.randint(1, min(2, count - 1))  # Mixed league table.
     else:
@@ -306,39 +411,34 @@ def _collect_episodes(
 ) -> list[Episode]:
     tasks = [
         _plan_league_game(rng, options, tau, learner_spec, league)
-        for _ in range(options.games_per_update)
+        for _ in range(options.effective_games_per_update)
     ]
     if pool is None:
         return [play_game_task(task) for task in tasks]
-    # Single-game chunks keep workers balanced when 10-player games take much
-    # longer than 2-player games.
     return list(pool.map(play_game_task, tasks, chunksize=1))
 
 
 def build_batch(
     episodes: Sequence[Episode], target: nn.Module, td_lambda: float
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Features, table-size indexes, and lambda-return targets of every state."""
+) -> tuple[Tensor, Tensor]:
+    """Features and lambda-return targets of every state."""
     features: list[tuple[float, ...]] = []
-    sizes: list[int] = []
     spans: list[tuple[int, int, float]] = []
     for episode in episodes:
         share = 1.0 / len(episode.winners)
         for seat, states in episode.states.items():
             start = len(features)
             features.extend(states)
-            sizes.extend([episode.table_size - MIN_PLAYERS_PER_GAME] * len(states))
             spans.append(
                 (start, len(features), share if seat in episode.winners else 0.0)
             )
     x = torch.tensor(features, dtype=torch.float32)
-    size_index = torch.tensor(sizes, dtype=torch.long)
     with torch.no_grad():
-        values = torch.sigmoid(target(x, size_index)).tolist()
+        values = torch.sigmoid(target(x)).tolist()
     targets = [0.0] * len(features)
     for start, stop, outcome in spans:
         targets[start:stop] = td_lambda_returns(values[start:stop], outcome, td_lambda)
-    return x, size_index, torch.tensor(targets, dtype=torch.float32)
+    return x, torch.tensor(targets, dtype=torch.float32)
 
 
 # Checkpoint state and optimization.
@@ -348,31 +448,34 @@ def build_batch(
 class _Run:
     """Everything a checkpoint stores."""
 
-    model: HierarchicalValueModel
-    target: HierarchicalValueModel
-    optimizer: torch.optim.AdamW
+    model: ValueModel
+    target: ValueModel
+    optimizer: torch.optim.Adam
     generator: torch.Generator
     rng: Random
-    archive: list[Weights] = field(default_factory=list)
-    finalists: list[tuple[float, Weights]] = field(default_factory=list)
+    archive: list[Vector] = field(default_factory=list)
+    finalists: list[tuple[float, Vector]] = field(default_factory=list)
     update: int = 0
 
 
 def _protocol(
-    options: TrainingOptions, presets: Mapping[str, BotSpec]
+    options: TrainingOptions,
+    presets: Mapping[str, BotSpec],
+    initial: Vector | None,
 ) -> dict[str, Any]:
     """Settings that must not change between a checkpoint and its resumption."""
     return {
         'version': _PROTOCOL_VERSION,
         'features': list(FEATURE_NAMES),
+        'players': options.players,
+        'initial_weights': None if initial is None else list(initial),
         'anneal_updates': options.anneal_updates,
-        'games_per_update': options.games_per_update,
-        'td_lambda': options.td_lambda,
+        'games_per_update': options.effective_games_per_update,
+        'td_lambda': options.effective_td_lambda,
         'lr': options.lr,
         'batch_size': options.batch_size,
-        'delta_l2': options.delta_l2,
         'ema_decay': options.ema_decay,
-        'tau_start': options.tau_start,
+        'tau_start': options.effective_tau_start,
         'tau_end': options.tau_end,
         'explore_flip_samples': options.explore_flip_samples,
         'snapshot_every': options.snapshot_every,
@@ -380,24 +483,17 @@ def _protocol(
         'eval_every': options.eval_every,
         'development_games': options.development_games,
         'finalists': options.finalists,
-        'table_sizes': list(options.table_sizes),
         'random_state': options.random_state,
         'league': {name: presets[name].sha256 for name in _LEAGUE_PRESETS},
     }
 
 
-def _new_run(options: TrainingOptions) -> _Run:
+def _new_run(options: TrainingOptions, initial: Vector | None) -> _Run:
     rng = Random(options.random_state)
     generator = torch.Generator().manual_seed(rng.getrandbits(64))
-    model = HierarchicalValueModel(generator)
+    model = ValueModel(generator, initial)
     target = copy.deepcopy(model).requires_grad_(False)
-    optimizer = torch.optim.AdamW(
-        [
-            {'params': [model.shared], 'weight_decay': 0.0},
-            {'params': [model.delta], 'weight_decay': options.delta_l2},
-        ],
-        lr=options.lr,
-    )
+    optimizer = torch.optim.Adam(model.parameters(), lr=options.lr)
     return _Run(model, target, optimizer, generator, rng)
 
 
@@ -413,7 +509,7 @@ def _save(run: _Run, options: TrainingOptions, protocol: Mapping[str, Any]) -> N
         'archive': run.archive,
         'finalists': run.finalists,
     }
-    path = options.checkpoint
+    path = options.effective_checkpoint
     path.parent.mkdir(parents=True, exist_ok=True)
     temp: Path | None = None
     try:
@@ -426,8 +522,10 @@ def _save(run: _Run, options: TrainingOptions, protocol: Mapping[str, Any]) -> N
             temp.unlink(missing_ok=True)
 
 
-def _load(options: TrainingOptions, protocol: Mapping[str, Any]) -> _Run:
-    path = options.checkpoint
+def _load(
+    options: TrainingOptions, protocol: Mapping[str, Any], initial: Vector | None
+) -> _Run:
+    path = options.effective_checkpoint
     try:
         payload = torch.load(path, map_location='cpu', weights_only=True)
         if not isinstance(payload, dict) or not isinstance(
@@ -447,7 +545,7 @@ def _load(options: TrainingOptions, protocol: Mapping[str, Any]) -> _Run:
         completed = payload['update']
         if type(completed) is not int or completed < 0:
             raise ValueError('invalid completed update count')
-        run = _new_run(options)
+        run = _new_run(options, initial)
         run.model.load_state_dict(payload['model'])
         run.target.load_state_dict(payload['target'])
         run.optimizer.load_state_dict(payload['optimizer'])
@@ -473,16 +571,14 @@ def _load(options: TrainingOptions, protocol: Mapping[str, Any]) -> _Run:
         ) from error
 
 
-def _fit(
-    run: _Run, options: TrainingOptions, batch: tuple[Tensor, Tensor, Tensor]
-) -> float:
+def _fit(run: _Run, options: TrainingOptions, batch: tuple[Tensor, Tensor]) -> float:
     """One pass over ``batch`` in shuffled minibatches; return the mean loss."""
-    x, size_index, targets = batch
+    x, targets = batch
     order = torch.randperm(len(x), generator=run.generator)
     total = 0.0
     for start in range(0, len(x), options.batch_size):
         chosen = order[start : start + options.batch_size]
-        logits = run.model(x[chosen], size_index[chosen])
+        logits = run.model(x[chosen])
         loss = F.binary_cross_entropy_with_logits(logits, targets[chosen])
         loss_value = loss.item()
         if not math.isfinite(loss_value):
@@ -551,25 +647,25 @@ def paired_win_rate_difference(
 
 
 def _tournament(
-    params: Weights,
+    weights: Sequence[float],
     presets: Mapping[str, BotSpec],
     *,
-    size: int,
+    players: int,
     games: int,
     random_state: int,
     jobs: int,
     progress: bool = False,
 ) -> TournamentResult:
-    fillers = list(islice(cycle(_VALIDATION_FILLERS), size - 2))
+    fillers = list(islice(cycle(_VALIDATION_FILLERS), players - 2))
     lineup: dict[str, Bot | BotSpec] = {
-        _CANDIDATE: _bot_spec(params),
+        _CANDIDATE: _bot_spec(players, weights),
         _BASELINE: presets['decision'],
         **dict(zip(number_duplicates(fillers), (presets[name] for name in fillers))),
     }
     return run_tournament(
         lineup,
         games=games,
-        players_per_game=size,
+        players_per_game=players,
         rules=Rules(),
         random_state=random_state,
         jobs=jobs,
@@ -578,95 +674,67 @@ def _tournament(
     )
 
 
-def _development_sizes(table_sizes: tuple[int, ...]) -> tuple[int, ...]:
-    preferred = [size for size in (2, _DEFAULT_LEAGUE_SIZE) if size in table_sizes]
-    if preferred:
-        return tuple(preferred)
-    return tuple(dict.fromkeys((table_sizes[0], table_sizes[-1])))
-
-
 def _development_score(
-    params: Weights, presets: Mapping[str, BotSpec], options: TrainingOptions
+    weights: Sequence[float], presets: Mapping[str, BotSpec], options: TrainingOptions
 ) -> float:
-    """Rank candidates on fixed development schedules, never on held-out seeds."""
-    rng = Random(f'reinforcement-development:{options.random_state}')
-    scores: list[float] = []
-    for size in _development_sizes(options.table_sizes):
-        result = _tournament(
-            params,
-            presets,
-            size=size,
-            games=options.development_games,
-            random_state=rng.getrandbits(64),
-            jobs=options.jobs,
-        )
-        scores.append(
-            paired_win_rate_difference(result.games, _CANDIDATE, _BASELINE).value
-        )
-    return sum(scores) / len(scores)
-
-
-@dataclass(frozen=True)
-class SizeReport:
-    games: int
-    win_rate_difference: Estimate
-    rating_difference: Estimate
+    """Rank candidates on a fixed development schedule, never on held-out seeds."""
+    rng = Random(f'reinforcement-development:{options.players}:{options.random_state}')
+    result = _tournament(
+        weights,
+        presets,
+        players=options.players,
+        games=options.development_games,
+        random_state=rng.getrandbits(64),
+        jobs=options.jobs,
+    )
+    return paired_win_rate_difference(result.games, _CANDIDATE, _BASELINE).value
 
 
 @dataclass(frozen=True)
 class ValidationReport:
-    """Held-out tournament results for the selected candidate across table sizes."""
+    """Held-out tournament results for the selected candidate."""
 
-    by_table_size: dict[int, SizeReport]
+    players: int
+    games: int
+    win_rate_difference: Estimate
+    rating_difference: Estimate
     gate_passed: bool
 
 
 def validate(
-    params: Weights, presets: Mapping[str, BotSpec], options: TrainingOptions
+    weights: Sequence[float], presets: Mapping[str, BotSpec], options: TrainingOptions
 ) -> ValidationReport:
-    """Test ``params`` on held-out schedules against ``decision`` at each table size."""
-    rng = Random(f'reinforcement-held-out:{options.validation_random_state}')
-    by_size: dict[int, SizeReport] = {}
-    gate_sizes = [size for size in options.table_sizes if size in _HEADLINE_SIZES]
-    passed = True
-    print('Held-out validation (95% intervals vs. Decision):', flush=True)
-    for size in options.table_sizes:
-        games = (
-            options.validation_games if size in _HEADLINE_SIZES else options.size_games
-        )
-        result = _tournament(
-            params,
-            presets,
-            size=size,
-            games=games,
-            random_state=rng.getrandbits(64),
-            jobs=options.jobs,
-            progress=not options.quiet,
-        )
-        wins = paired_win_rate_difference(result.games, _CANDIDATE, _BASELINE)
-        pair = (_CANDIDATE, _BASELINE)
-        rating, rating_low, rating_high = (
-            float(cast('SupportsFloat', result.differences.at[pair, column]))
-            for column in ('difference', 'difference_low', 'difference_high')
-        )
-        rating_est = Estimate(rating, rating_low, rating_high)
-        by_size[size] = SizeReport(games, wins, rating_est)
-        label = ' (default league + candidate)' if size == _DEFAULT_LEAGUE_SIZE else ''
-        print(
-            f'  {size} players{label} ({games:,} games): '
-            f'win rate {wins.value:+.2%} [{wins.low:+.2%}, {wins.high:+.2%}]; '
-            f'rating {rating_est.value:+.1f} [{rating_est.low:+.1f}, {rating_est.high:+.1f}]',
-            flush=True,
-        )
-        if size in _HEADLINE_SIZES:
-            passed = passed and wins.low > 0 and rating_est.low > 0
-    if gate_sizes:
-        print(
-            f'Headline gate ({", ".join(f"{s}p" for s in gate_sizes)}): '
-            f'{"passed" if passed else "not met"}.',
-            flush=True,
-        )
-    return ValidationReport(by_size, passed)
+    """Test ``weights`` on held-out schedules against ``decision`` at ``players``."""
+    rng = Random(
+        f'reinforcement-held-out:{options.players}:{options.validation_random_state}'
+    )
+    players, games = options.players, options.validation_games
+    result = _tournament(
+        weights,
+        presets,
+        players=players,
+        games=games,
+        random_state=rng.getrandbits(64),
+        jobs=options.jobs,
+        progress=not options.quiet,
+    )
+    wins = paired_win_rate_difference(result.games, _CANDIDATE, _BASELINE)
+    pair = (_CANDIDATE, _BASELINE)
+    rating, rating_low, rating_high = (
+        float(cast('SupportsFloat', result.differences.at[pair, column]))
+        for column in ('difference', 'difference_low', 'difference_high')
+    )
+    rating_est = Estimate(rating, rating_low, rating_high)
+    passed = wins.low > 0 and rating_est.low > 0
+    print(
+        f'Held-out validation vs. Decision, {players} players ({games:,} games, '
+        f'95% intervals): '
+        f'win rate {wins.value:+.2%} [{wins.low:+.2%}, {wins.high:+.2%}]; '
+        f'rating {rating_est.value:+.1f} [{rating_est.low:+.1f}, {rating_est.high:+.1f}]; '
+        f'gate {"passed" if passed else "not met"}.',
+        flush=True,
+    )
+    return ValidationReport(players, games, wins, rating_est, passed)
 
 
 def _log(options: TrainingOptions, message: str) -> None:
@@ -674,20 +742,32 @@ def _log(options: TrainingOptions, message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
 
-def train(options: TrainingOptions = TrainingOptions()) -> Weights:
-    """Train or resume, select on development schedules, and validate on held-out seeds."""
+def train(options: TrainingOptions = TrainingOptions()) -> Vector:
+    """Train or resume one table size, select on development games, validate held-out.
+
+    Returns the selected ``weights_{players}`` and, with ``output``, writes them
+    into that bot file.
+    """
     presets = {
         name: resolve(name)
         for name in dict.fromkeys((*_LEAGUE_PRESETS, *_VALIDATION_FILLERS))
     }
-    protocol = _protocol(options, presets)
-    run = _load(options, protocol) if options.checkpoint.exists() else _new_run(options)
+    if options.output is not None and options.output.exists():
+        _load_bot_file(options.output)  # Fail before training, not after.
+    initial = initial_weights(options)
+    protocol = _protocol(options, presets, initial)
+    run = (
+        _load(options, protocol, initial)
+        if options.effective_checkpoint.exists()
+        else _new_run(options, initial)
+    )
     if options.updates < run.update:
         raise TrainingConfigurationError(
             f'updates ({options.updates}) is below the checkpoint count ({run.update})'
         )
     preset_pool = [presets[name] for name in _LEAGUE_PRESETS]
-    workers = _worker_count(options.jobs, options.games_per_update)
+    players = options.players
+    workers = _worker_count(options.jobs, options.effective_games_per_update)
 
     with ExitStack() as stack:
         pool: ProcessPoolExecutor | None = None
@@ -701,17 +781,20 @@ def train(options: TrainingOptions = TrainingOptions()) -> Weights:
 
         while run.update < options.updates:
             tau = _tau(options, run.update)
-            learner_spec = _bot_spec(_weights_dict(run.model.export()))
-            league = [*preset_pool, *(_bot_spec(weights) for weights in run.archive)]
+            learner_spec = _bot_spec(players, run.model.export())
+            league = [
+                *preset_pool,
+                *(_bot_spec(players, weights) for weights in run.archive),
+            ]
             episodes = _collect_episodes(
                 run.rng, options, tau, learner_spec, league, pool
             )
-            batch = build_batch(episodes, run.target, options.td_lambda)
+            batch = build_batch(episodes, run.target, options.effective_td_lambda)
             loss = _fit(run, options, batch)
             run.update += 1
 
             if run.update % options.snapshot_every == 0:
-                run.archive.append(_weights_dict(run.model.export()))
+                run.archive.append(run.model.export())
                 del run.archive[: -options.archive_size]
 
             if options.eval_every and run.update % options.eval_every == 0:
@@ -738,23 +821,45 @@ def train(options: TrainingOptions = TrainingOptions()) -> Weights:
                 _save(run, options, protocol)
 
     final = _rounded(run.target.export())
-    saved_scores = {tuple(params.items()): score for score, params in run.finalists}
-    final_score = saved_scores.get(tuple(final.items()))
+    saved_scores = {weights: score for score, weights in run.finalists}
+    final_score = saved_scores.get(final)
     if final_score is None:
         final_score = _development_score(final, presets, options)
     _, selected = max([(final_score, final), *run.finalists], key=lambda item: item[0])
     validate(selected, presets, options)
     if options.output is not None:
-        _bot_spec(selected).dump(options.output)
+        write_output(options.output, players, selected)
     return selected
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     defaults = TrainingOptions()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--checkpoint', type=Path, default=defaults.checkpoint)
     parser.add_argument(
-        '--output', type=Path, help='write the selected bot to this .toml file'
+        '--players',
+        type=int,
+        default=defaults.players,
+        help='table size to train (default %(default)s)',
+    )
+    parser.add_argument(
+        '--init',
+        type=Path,
+        help='bot file to warm-start from; requires --init-players',
+    )
+    parser.add_argument(
+        '--init-players',
+        type=int,
+        help='table size whose weights in --init to start from',
+    )
+    parser.add_argument(
+        '--checkpoint',
+        type=Path,
+        help='checkpoint file (default reinforcement-<players>p.pt)',
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        help='bot .toml file whose weights_<players> to replace (created if missing)',
     )
     parser.add_argument(
         '--updates',
@@ -769,14 +874,28 @@ def main(argv: Sequence[str] | None = None) -> None:
         help='updates over which exploration temperature anneals from tau-start to tau-end',
     )
     parser.add_argument(
-        '--games-per-update', type=int, default=defaults.games_per_update
+        '--games-per-update',
+        type=int,
+        help='games per update (default by table size: '
+        + ', '.join(f'{n}p {g}' for n, g in DEFAULT_GAMES_PER_UPDATE.items())
+        + ')',
     )
-    parser.add_argument('--td-lambda', type=float, default=defaults.td_lambda)
+    parser.add_argument(
+        '--td-lambda',
+        type=float,
+        help='TD(lambda) per recorded state (default by table size: '
+        + ', '.join(f'{n}p {v}' for n, v in DEFAULT_TD_LAMBDA.items())
+        + ')',
+    )
     parser.add_argument('--lr', type=float, default=defaults.lr)
     parser.add_argument('--batch-size', type=int, default=defaults.batch_size)
-    parser.add_argument('--delta-l2', type=float, default=defaults.delta_l2)
     parser.add_argument('--ema-decay', type=float, default=defaults.ema_decay)
-    parser.add_argument('--tau-start', type=float, default=defaults.tau_start)
+    parser.add_argument(
+        '--tau-start',
+        type=float,
+        help=f'starting exploration temperature (default {COLD_TAU_START}, '
+        f'or {WARM_TAU_START} with --init)',
+    )
     parser.add_argument('--tau-end', type=float, default=defaults.tau_end)
     parser.add_argument(
         '--explore-flip-samples',
@@ -800,23 +919,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument('--finalists', type=int, default=defaults.finalists)
     parser.add_argument(
-        '--table-sizes',
-        type=int,
-        nargs='+',
-        default=list(defaults.table_sizes),
-        help='table sizes to train and validate; others keep their initial weights',
-    )
-    parser.add_argument(
         '--validation-games',
         type=int,
         default=defaults.validation_games,
-        help='held-out games for headline sizes (2 and 5 players)',
-    )
-    parser.add_argument(
-        '--size-games',
-        type=int,
-        default=defaults.size_games,
-        help='held-out games for each non-headline table size',
+        help='held-out validation games',
     )
     parser.add_argument('--random-state', type=int, default=defaults.random_state)
     parser.add_argument(
@@ -832,13 +938,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         '--quiet', action='store_true', default=defaults.quiet, help='hide progress'
     )
     args = vars(parser.parse_args(argv))
-    args['table_sizes'] = tuple(args['table_sizes'])
     try:
-        params = train(TrainingOptions(**args))
+        options = TrainingOptions(**args)
+        weights = train(options)
     except TrainingConfigurationError as error:
         parser.error(str(error))
     print()
-    print(tomli_w.dumps({'params': {k: list(v) for k, v in params.items()}}), end='')
+    print(
+        tomli_w.dumps({'params': {f'weights_{options.players}': list(weights)}}),
+        end='',
+    )
 
 
 if __name__ == '__main__':
