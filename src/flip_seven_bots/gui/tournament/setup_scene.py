@@ -26,7 +26,7 @@ START_BUTTON = pygame.Rect(1000, 795, 190, 56)
 MAX_BOTS = 10
 MAX_NAME_LENGTH = 24
 MAX_NUMBER_LENGTH = 6
-NEW_BOT = 'threshold-30'
+NEW_BOT = 'nile'
 
 
 @dataclass
@@ -148,7 +148,7 @@ class TournamentSetupScene:
         elif BRUTAL_BUTTON.collidepoint(pos) and self.vengeance:
             self.brutal = not self.brutal
         elif ADD_BUTTON.collidepoint(pos) and len(self.bots) < MAX_BOTS:
-            self.bots.append(_BotSetting('Threshold 30', NEW_BOT))
+            self.bots.append(_BotSetting('Nile', NEW_BOT))
         elif START_BUTTON.collidepoint(pos):
             self._start()
         else:

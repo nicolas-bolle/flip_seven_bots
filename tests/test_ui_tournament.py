@@ -13,6 +13,7 @@ from flip_seven_bots.bots import (
     BotSpec,
     DecisionBot,
     ExpectedValueBot,
+    NileBot,
     RandomBot,
     ThresholdBot,
     available,
@@ -103,15 +104,15 @@ def test_setup_starts_with_the_gui_defaults() -> None:
     click(scene, START_BUTTON)
     assert scene.result is not None
     assert list(scene.result.bots) == [
-        'Threshold 20',
-        'Threshold 30',
-        'Expected value',
+        'Nile',
         'Decision',
+        'Expected value',
+        'Threshold 30',
     ]
     bots = {name: prototype(bot) for name, bot in scene.result.bots.items()}
-    for threshold in (20, 30):
-        bot = bots[f'Threshold {threshold}']
-        assert isinstance(bot, ThresholdBot) and bot.threshold == threshold
+    assert isinstance(bots['Nile'], NileBot)
+    threshold = bots['Threshold 30']
+    assert isinstance(threshold, ThresholdBot) and threshold.threshold == 30
     assert isinstance(bots['Expected value'], ExpectedValueBot)
     assert isinstance(bots['Decision'], DecisionBot)
     assert scene.result.games == 1000 and scene.result.players_per_game is None
@@ -162,13 +163,13 @@ def test_setup_edits_bots_mode_and_numbers() -> None:
         'Random',
         'Threshold 30 1',
         'Threshold 30 2',
-        'Threshold 30 3',
+        'Nile',
     ]
     random_row = prototype(result.bots['Random'])
     assert isinstance(random_row, ThresholdBot) and random_row.threshold == 20
     assert isinstance(prototype(result.bots['Threshold 30 2']), ExpectedValueBot)
-    added = result.bots['Threshold 30 3']
-    assert isinstance(added, BotSpec) and added.source == 'threshold-30'
+    added = result.bots['Nile']
+    assert isinstance(added, BotSpec) and added.source == 'nile'
     assert (result.games, result.players_per_game, result.random_state) == (12, 2, 7)
     assert result.jobs == 2
     assert result.vengeance and not result.brutal and result.k_factor == 16

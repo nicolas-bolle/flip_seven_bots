@@ -11,9 +11,14 @@ def test_no_options_gives_the_default_table() -> None:
     assert options.random_state is None
     assert options.bug_dir == Path('bug_reports')
     seats = options.seats
-    assert [seat.name for seat in seats] == ['Human', 'Threshold 30', 'Expected value']
-    assert [seat.bot is None for seat in seats] == [True, False, False]
-    assert [seat.source for seat in seats] == [None, 'threshold-30', 'expected']
+    assert [seat.name for seat in seats] == [
+        'Human',
+        'Nile',
+        'Decision',
+        'Expected value',
+    ]
+    assert [seat.bot is None for seat in seats] == [True, False, False, False]
+    assert [seat.source for seat in seats] == [None, 'nile', 'decision', 'expected']
     assert options.show_setup and not options.vengeance and not options.brutal
 
 
@@ -113,6 +118,7 @@ def test_mode_flags_skip_setup_with_default_players(flag: str, brutal: bool) -> 
     assert not options.show_setup
     assert [seat.name for seat in options.seats] == [
         'Human',
-        'Threshold 30',
+        'Nile',
+        'Decision',
         'Expected value',
     ]

@@ -24,7 +24,7 @@ class Options:
     show_setup: bool
 
 
-DEFAULT_BOTS = ('threshold-30', 'expected')
+DEFAULT_BOTS = ('nile', 'decision', 'expected')
 
 
 def default_seats() -> list[Seat]:

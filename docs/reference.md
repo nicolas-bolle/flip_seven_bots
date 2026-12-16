@@ -159,8 +159,8 @@ separately for each table size; see
 uv run flip7 play
 ```
 
-The setup screen starts with a player named Human, a bot that stays at 30 points, and
-an expected value bot. Choose the game mode, edit player names, click a
+The setup screen starts with a player named Human and the Nile, Decision, and
+Expected value bots. Choose the game mode, edit player names, click a
 player's bot to cycle through Human and the available bots, add or remove
 seats (up to ten), then press Start. Click a name to edit it; Ctrl+A clears
 the field.
@@ -442,7 +442,7 @@ and, with `--output`, saves `games.csv`, `summary.csv`, `differences.csv`, and `
 
 | Option | Effect |
 | --- | --- |
-| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and Decision |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Nile, Decision, Expected value, and Threshold 30 |
 | `--games N` | Number of games (default 1000) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
 | `--random-state N` | Random state for seating, decks, and bots |
@@ -460,10 +460,10 @@ and, with `--output`, saves `games.csv`, `summary.csv`, `differences.csv`, and `
 uv run flip7 tournament
 ```
 
-The window defaults to 1000 games with Threshold 20, Threshold 30, Expected
-value, and Decision. The setup screen lets you choose the game
+The window defaults to 1000 games with Nile, Decision, Expected value, and
+Threshold 30. The setup screen lets you choose the game
 mode, number of games, players per game, random state, workers, and up to ten bots;
-click a bot to cycle through the available names. Tournament
+click a bot to cycle through the available names. **Add bot** adds a Nile row. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead
 of starting immediately, use `--gui --setup` with your options.
 

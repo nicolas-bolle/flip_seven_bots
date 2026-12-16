@@ -184,6 +184,6 @@ def test_app_returns_to_setup_with_the_previous_settings(
             assert (
                 isinstance(table.game.rules, VengeanceRules) and table.game.rules.brutal
             )
-            assert table.names == ('Human', 'Threshold 30', 'Expected value')
+            assert table.names == ('Human', 'Nile', 'Decision', 'Expected value')
     finally:
         pygame.font.quit()
