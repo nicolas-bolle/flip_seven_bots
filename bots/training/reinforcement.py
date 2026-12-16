@@ -166,7 +166,7 @@ class TrainingOptions:
     def effective_checkpoint(self) -> Path:
         if self.checkpoint is not None:
             return self.checkpoint
-        return Path(f'reinforcement-{self.players}p.pt')
+        return Path('scratch') / f'reinforcement-{self.players}p.pt'
 
     @property
     def effective_td_lambda(self) -> float:
@@ -527,7 +527,8 @@ def _load(
         )
         if differences:
             raise TrainingConfigurationError(
-                f'{path}: incompatible checkpoint settings: {", ".join(differences)}'
+                f'{path}: incompatible checkpoint settings: {", ".join(differences)}; '
+                'pass a different --checkpoint or remove it to start over'
             )
         completed = payload['update']
         if type(completed) is not int or completed < 0:
@@ -671,7 +672,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         '--checkpoint',
         type=Path,
-        help='checkpoint file (default reinforcement-<players>p.pt)',
+        help='checkpoint file (default scratch/reinforcement-<players>p.pt)',
     )
     parser.add_argument(
         '--output',

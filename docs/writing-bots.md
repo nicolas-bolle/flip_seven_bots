@@ -267,7 +267,7 @@ round records about four states per player, the default depends on table size
 logistic weight vector, rounded to six significant digits on output.
 
 Checkpoints are written atomically to `--checkpoint` (default
-`reinforcement-<players>p.pt`, git-ignored) every `--checkpoint-every` updates
+`scratch/reinforcement-<players>p.pt`, git-ignored) every `--checkpoint-every` updates
 and at completion. Rerun with the same checkpoint and a larger `--updates` to
 continue; `--anneal-updates` keeps the exploration schedule fixed across
 resumptions, and changing protocol settings (including the table size and
