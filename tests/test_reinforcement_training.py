@@ -245,6 +245,28 @@ def test_corrupt_checkpoint_raises_configuration_error(
         training.train(small_options(training, tmp_path, checkpoint=corrupt))
 
 
+def test_parallel_rollouts_match_single_process_training(
+    training: ModuleType, tmp_path: Path
+) -> None:
+    torch = pytest.importorskip('torch')
+    single_ckpt = tmp_path / 'single.pt'
+    parallel_ckpt = tmp_path / 'parallel.pt'
+    single = training.train(
+        small_options(training, tmp_path, checkpoint=single_ckpt, updates=2, jobs=1)
+    )
+    parallel = training.train(
+        small_options(training, tmp_path, checkpoint=parallel_ckpt, updates=2, jobs=2)
+    )
+    assert single == parallel
+    left = torch.load(single_ckpt, weights_only=True)
+    right = torch.load(parallel_ckpt, weights_only=True)
+    assert left['rng'] == right['rng']
+    assert left['archive'] == right['archive']
+    for key in ('model', 'target'):
+        for param_name in left[key]:
+            assert torch.equal(left[key][param_name], right[key][param_name])
+
+
 def test_command_line_prints_params_and_reports_bad_options(
     training: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

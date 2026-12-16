@@ -3,9 +3,12 @@
 import argparse
 import copy
 import math
+import multiprocessing
 import os
 import sys
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from itertools import cycle, islice
 from pathlib import Path
@@ -24,26 +27,43 @@ from torch import Tensor, nn
 
 from flip_seven_bots.bots import Bot, BotSpec, ReinforcementBot, resolve
 from flip_seven_bots.bots.library import number_duplicates
-from flip_seven_bots.bots.policies import own_decision
 from flip_seven_bots.bots.reinforcement import (
     FEATURE_NAMES,
     NUM_FEATURES,
-    action_values,
-    extract_features,
+    Episode,
+    GameTask,
+    explore,
+    play_game_task,
+    play_training_game,
 )
 from flip_seven_bots.game import (
     MAX_PLAYERS_PER_GAME,
     MIN_PLAYERS_PER_GAME,
-    Card,
-    ChooseTarget,
-    Deck,
-    GameView,
-    HitOrStay,
-    Move,
     Rules,
 )
-from flip_seven_bots.game.state import DrawCard
 from flip_seven_bots.tournament import TournamentResult, run_tournament
+
+__all__ = [
+    'Episode',
+    'Estimate',
+    'GameTask',
+    'HierarchicalValueModel',
+    'SizeReport',
+    'TrainingConfigurationError',
+    'TrainingOptions',
+    'ValidationReport',
+    'build_batch',
+    'explore',
+    'main',
+    'paired_win_rate_difference',
+    'play_game_task',
+    'play_training_game',
+    'split_tie_wins',
+    'td_lambda_returns',
+    'train',
+    'update_target',
+    'validate',
+]
 
 _LEAGUE_PRESETS = ('decision', 'ev-bonus', 'expected', 'threshold-20', 'threshold-30')
 _VALIDATION_FILLERS = (
@@ -61,7 +81,6 @@ _HEADLINE_SIZES = frozenset((2, _DEFAULT_LEAGUE_SIZE))
 _SIGNIFICANT_DIGITS = 6
 _CONFIDENCE = 0.95
 _PROTOCOL_VERSION = 1
-_MAX_DECISIONS = 100_000
 _INIT_SCALE = 0.01
 _SIZE_COUNT = MAX_PLAYERS_PER_GAME - MIN_PLAYERS_PER_GAME + 1
 _ALL_SIZES = tuple(range(MIN_PLAYERS_PER_GAME, MAX_PLAYERS_PER_GAME + 1))
@@ -79,8 +98,8 @@ class TrainingOptions:
 
     checkpoint: Path = Path('reinforcement-checkpoint.pt')
     output: Path | None = None
-    updates: int = 1000
-    anneal_updates: int = 1000
+    updates: int = 500
+    anneal_updates: int = 500
     games_per_update: int = 128
     td_lambda: float = 0.97
     lr: float = 0.01
@@ -89,6 +108,7 @@ class TrainingOptions:
     ema_decay: float = 0.99
     tau_start: float = 0.06
     tau_end: float = 0.01
+    explore_flip_samples: int = 16
     snapshot_every: int = 20
     archive_size: int = 8
     checkpoint_every: int = 10
@@ -96,8 +116,8 @@ class TrainingOptions:
     development_games: int = 200
     finalists: int = 3
     table_sizes: tuple[int, ...] = _ALL_SIZES
-    validation_games: int = 10_000
-    size_games: int = 2_000
+    validation_games: int = 5_000
+    size_games: int = 1_500
     random_state: int = 42
     validation_random_state: int = 43
     jobs: int = -1
@@ -109,6 +129,7 @@ class TrainingOptions:
             'anneal_updates',
             'games_per_update',
             'batch_size',
+            'explore_flip_samples',
             'snapshot_every',
             'archive_size',
             'checkpoint_every',
@@ -210,100 +231,7 @@ def td_lambda_returns(
     return returns
 
 
-# Playing training games.
-
-
-@dataclass(frozen=True)
-class Episode:
-    """One training game: its table size, winners, and each learner's states."""
-
-    table_size: int
-    winners: tuple[int, ...]
-    states: dict[int, list[tuple[float, ...]]]
-    """Features of every state a learner seat could be asked to value, in order."""
-
-
-def explore(view: GameView, bot: ReinforcementBot, tau: float, rng: Random) -> Move:
-    """Sample a move with probability proportional to ``exp(value / tau)``."""
-    decision = own_decision(view)
-    if isinstance(decision, HitOrStay | ChooseTarget) and len(decision.moves) > 1:
-        values = action_values(view, decision, bot.weights_for(len(view.players)))
-        if values is not None:
-            best = max(values)
-            odds = [math.exp((value - best) / tau) for value in values]
-            return rng.choices(decision.moves, odds)[0]
-    return bot.choose(view)
-
-
-def play_training_game(
-    bots: Sequence[Bot],
-    learners: Sequence[int],
-    *,
-    tau: float,
-    random_state: int,
-    rules: Rules | None = None,
-) -> Episode:
-    """Play a game, exploring at ``learners`` seats, which must hold ``ReinforcementBot``.
-
-    States are recorded for every learner after each change that leaves the
-    game waiting at a decision, and after each change that ends a round
-    before the next opening cards are dealt. Those are the states that
-    one-step lookahead values. The finished game is not recorded; its value
-    is known exactly.
-    """
-    rules = rules or Rules()
-    rng = Random(random_state)
-    count = len(bots)
-    deck = Deck(rules.build_deck(), Random(rng.getrandbits(64)))
-    state = rules.new_state(
-        count, dealer=rng.randrange(count), draw_pile=deck.remaining
-    )
-    views = [GameView(state, rules, seat) for seat in range(count)]
-    for seat, bot in enumerate(bots):
-        bot.on_game_start(seat, count, rules)
-    states: dict[int, list[tuple[float, ...]]] = {seat: [] for seat in learners}
-
-    def record() -> None:
-        for seat in learners:
-            states[seat].append(extract_features(views[seat], seat))
-
-    def step(given: Move | Card) -> None:
-        round_number = state.round_number
-        rules.step(state, given)
-        if state.round_number != round_number and not state.is_finished:
-            record()
-
-    def deal() -> None:
-        while isinstance(state.waiting, DrawCard):
-            if not deck:
-                deck.refill(state.discard)
-            step(deck.draw())
-
-    deal()
-    record()
-    for _ in range(_MAX_DECISIONS):
-        if state.is_finished:
-            break
-        seat = state.current_player
-        assert seat is not None
-        view = views[seat]
-        mark = state.mark()
-        bot = bots[seat]
-        if seat in states:
-            assert isinstance(bot, ReinforcementBot)
-            move = explore(view, bot, tau, rng)
-        else:
-            move = bot.choose(view)
-        state.rollback(mark)
-        step(move)
-        deal()
-        if not state.is_finished:
-            record()
-    else:
-        raise RuntimeError(f'game exceeded {_MAX_DECISIONS} decisions')
-    for seat, bot in enumerate(bots):
-        bot.on_game_end(views[seat])
-    return Episode(count, state.winners, states)
+# Rollout task planning and batch assembly.
 
 
 def _weights_dict(by_size: Sequence[Sequence[float]]) -> Weights:
@@ -330,27 +258,61 @@ def _tau(options: TrainingOptions, update: int) -> float:
     return options.tau_start + progress * (options.tau_end - options.tau_start)
 
 
-def _play_league_game(
+def _worker_count(jobs: int, games: int) -> int:
+    if jobs == -1:
+        workers = min(os.process_cpu_count() or 1, games)
+        if sys.platform == 'win32':
+            workers = min(workers, 61)
+        return workers
+    return min(jobs, games)
+
+
+def _plan_league_game(
     rng: Random,
     options: TrainingOptions,
     tau: float,
     learner_spec: BotSpec,
     league: Sequence[BotSpec],
-) -> Episode:
+) -> GameTask:
     count = rng.choice(options.table_sizes)
     if rng.random() < 0.5:
         learner_count = rng.randint(1, min(2, count - 1))  # Mixed league table.
     else:
         learner_count = rng.randint(count // 2 + 1, count)  # Majority/full self-play.
-    seats = sorted(rng.sample(range(count), learner_count))
+    seats = tuple(sorted(rng.sample(range(count), learner_count)))
     learner_set = set(seats)
-    bots = [
-        (learner_spec if seat in learner_set else rng.choice(league))(
-            rng.getrandbits(64)
-        )
+    factories = tuple(
+        learner_spec if seat in learner_set else rng.choice(league)
         for seat in range(count)
+    )
+    bot_random_states = tuple(rng.getrandbits(64) for _ in range(count))
+    return GameTask(
+        factories=factories,
+        bot_random_states=bot_random_states,
+        learners=seats,
+        tau=tau,
+        game_random_state=rng.getrandbits(64),
+        flip_samples=options.explore_flip_samples,
+    )
+
+
+def _collect_episodes(
+    rng: Random,
+    options: TrainingOptions,
+    tau: float,
+    learner_spec: BotSpec,
+    league: Sequence[BotSpec],
+    pool: ProcessPoolExecutor | None,
+) -> list[Episode]:
+    tasks = [
+        _plan_league_game(rng, options, tau, learner_spec, league)
+        for _ in range(options.games_per_update)
     ]
-    return play_training_game(bots, seats, tau=tau, random_state=rng.getrandbits(64))
+    if pool is None:
+        return [play_game_task(task) for task in tasks]
+    # Single-game chunks keep workers balanced when 10-player games take much
+    # longer than 2-player games.
+    return list(pool.map(play_game_task, tasks, chunksize=1))
 
 
 def build_batch(
@@ -412,6 +374,7 @@ def _protocol(
         'ema_decay': options.ema_decay,
         'tau_start': options.tau_start,
         'tau_end': options.tau_end,
+        'explore_flip_samples': options.explore_flip_samples,
         'snapshot_every': options.snapshot_every,
         'archive_size': options.archive_size,
         'eval_every': options.eval_every,
@@ -724,42 +687,55 @@ def train(options: TrainingOptions = TrainingOptions()) -> Weights:
             f'updates ({options.updates}) is below the checkpoint count ({run.update})'
         )
     preset_pool = [presets[name] for name in _LEAGUE_PRESETS]
+    workers = _worker_count(options.jobs, options.games_per_update)
 
-    while run.update < options.updates:
-        tau = _tau(options, run.update)
-        learner_spec = _bot_spec(_weights_dict(run.model.export()))
-        league = [*preset_pool, *(_bot_spec(weights) for weights in run.archive)]
-        episodes = [
-            _play_league_game(run.rng, options, tau, learner_spec, league)
-            for _ in range(options.games_per_update)
-        ]
-        batch = build_batch(episodes, run.target, options.td_lambda)
-        loss = _fit(run, options, batch)
-        run.update += 1
-
-        if run.update % options.snapshot_every == 0:
-            run.archive.append(_weights_dict(run.model.export()))
-            del run.archive[: -options.archive_size]
-
-        if options.eval_every and run.update % options.eval_every == 0:
-            candidate = _rounded(run.target.export())
-            score = _development_score(candidate, presets, options)
-            run.finalists.append((score, candidate))
-            run.finalists.sort(key=lambda item: item[0], reverse=True)
-            del run.finalists[options.finalists :]
-            _log(
-                options,
-                f'update {run.update}: development win-rate gain {score:+.2%}',
+    with ExitStack() as stack:
+        pool: ProcessPoolExecutor | None = None
+        if workers > 1 and run.update < options.updates:
+            pool = stack.enter_context(
+                ProcessPoolExecutor(
+                    max_workers=workers,
+                    mp_context=multiprocessing.get_context('spawn'),
+                )
             )
 
-        learners = sum(len(episode.states) for episode in episodes)
-        _log(
-            options,
-            f'update {run.update}/{options.updates}: tau {tau:.3f}, '
-            f'{len(batch[0])} states from {learners} learner seats, loss {loss:.4f}',
-        )
-        if run.update % options.checkpoint_every == 0 or run.update == options.updates:
-            _save(run, options, protocol)
+        while run.update < options.updates:
+            tau = _tau(options, run.update)
+            learner_spec = _bot_spec(_weights_dict(run.model.export()))
+            league = [*preset_pool, *(_bot_spec(weights) for weights in run.archive)]
+            episodes = _collect_episodes(
+                run.rng, options, tau, learner_spec, league, pool
+            )
+            batch = build_batch(episodes, run.target, options.td_lambda)
+            loss = _fit(run, options, batch)
+            run.update += 1
+
+            if run.update % options.snapshot_every == 0:
+                run.archive.append(_weights_dict(run.model.export()))
+                del run.archive[: -options.archive_size]
+
+            if options.eval_every and run.update % options.eval_every == 0:
+                candidate = _rounded(run.target.export())
+                score = _development_score(candidate, presets, options)
+                run.finalists.append((score, candidate))
+                run.finalists.sort(key=lambda item: item[0], reverse=True)
+                del run.finalists[options.finalists :]
+                _log(
+                    options,
+                    f'update {run.update}: development win-rate gain {score:+.2%}',
+                )
+
+            learners = sum(len(episode.states) for episode in episodes)
+            _log(
+                options,
+                f'update {run.update}/{options.updates}: tau {tau:.3f}, '
+                f'{len(batch[0])} states from {learners} learner seats, loss {loss:.4f}',
+            )
+            if (
+                run.update % options.checkpoint_every == 0
+                or run.update == options.updates
+            ):
+                _save(run, options, protocol)
 
     final = _rounded(run.target.export())
     saved_scores = {tuple(params.items()): score for score, params in run.finalists}
@@ -802,6 +778,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument('--ema-decay', type=float, default=defaults.ema_decay)
     parser.add_argument('--tau-start', type=float, default=defaults.tau_start)
     parser.add_argument('--tau-end', type=float, default=defaults.tau_end)
+    parser.add_argument(
+        '--explore-flip-samples',
+        type=int,
+        default=defaults.explore_flip_samples,
+        help='Flip Three rollout samples during Boltzmann exploration',
+    )
     parser.add_argument('--snapshot-every', type=int, default=defaults.snapshot_every)
     parser.add_argument('--archive-size', type=int, default=defaults.archive_size)
     parser.add_argument(

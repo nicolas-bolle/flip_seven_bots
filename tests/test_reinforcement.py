@@ -8,10 +8,14 @@ from flip_seven_bots.bots import BotSpec, DecisionBot, ReinforcementBot, resolve
 from flip_seven_bots.bots.reinforcement import (
     FEATURE_NAMES,
     NUM_FEATURES,
+    GameTask,
     action_values,
     evaluate_state,
+    explore,
     extract_features,
+    extract_features_for_seats,
     hit_or_stay_values,
+    play_game_task,
     sigmoid,
     target_values,
 )
@@ -487,3 +491,29 @@ def test_variant_moves_use_decision_bot_fallbacks(kind: CardType) -> None:
     else:
         assert isinstance(view.decision, ChooseCard)
     assert bot.choose(view) == DecisionBot().choose(view)
+
+
+def test_multi_seat_features_and_rollout_task_are_deterministic() -> None:
+    spec = resolve('reinforcement')
+    opponent = resolve('threshold-20')
+    task = GameTask(
+        factories=(spec, opponent, spec),
+        bot_random_states=(1, 2, 3),
+        learners=(0, 2),
+        tau=0.05,
+        game_random_state=11,
+        rules=Rules(target_score=45),
+    )
+    first = play_game_task(task)
+    second = play_game_task(task)
+    assert first == second
+    assert set(first.states) == {0, 2}
+
+    game = Game(3, random_state=7)
+    batch = extract_features_for_seats(game.state, game.rules, (0, 1, 2))
+    assert batch == [extract_features(game.view(seat), seat) for seat in range(3)]
+    assert extract_features_for_seats(game.state, game.rules, ()) == []
+
+    rng = Random(4)
+    view = game.view(game.current_player or 0)
+    assert explore(view, ReinforcementBot.zero(), 0.05, rng) in game.legal_moves

@@ -216,19 +216,34 @@ arguments; `TrainingOptions` fields match the command-line options.
 
 ## Train ReinforcementBot
 
-From the repository root:
+From the repository root, run the default basic training (~35–45 minutes on a
+6-core / 12-thread CPU):
 
 ```shell
-uv run --group training python bots/training/reinforcement.py --jobs 4
+uv run --group training python bots/training/reinforcement.py \
+  --output src/flip_seven_bots/bots/presets/reinforcement.toml
+```
+
+For a longer, in-depth run (~6–7 hours on a 6-core / 12-thread CPU):
+
+```shell
+uv run --group training python bots/training/reinforcement.py \
+  --updates 5000 --anneal-updates 5000 \
+  --validation-games 10000 --size-games 3000 \
+  --checkpoint reinforcement-deep.pt \
+  --output src/flip_seven_bots/bots/presets/reinforcement.toml
 ```
 
 The trainer uses PyTorch from the optional `training` group (CPU wheel on
 Linux) to learn the win-probability model behind `ReinforcementBot` via
 `TD(lambda)` value learning. Each update plays `--games-per-update` (default
-128) base-game matches across `--table-sizes` (default `2..10`), with learner
-seats exploring via a Boltzmann distribution whose temperature falls linearly
-from `--tau-start` to `--tau-end` over `--anneal-updates` updates. Half of
-training tables mix one or two learners with `decision`, `ev-bonus`,
+128) base-game matches across `--table-sizes` (default `2..10`) in parallel
+across `--jobs` `torch`-free worker processes (default `-1`: all CPUs, producing
+bit-identical results to `--jobs 1`). Learner seats explore via a Boltzmann
+distribution whose temperature falls linearly from `--tau-start` to `--tau-end`
+over `--anneal-updates` updates (using `--explore-flip-samples`, default 16,
+during noisy `Flip Three` exploration while keeping 64 samples at inference).
+Half of training tables mix one or two learners with `decision`, `ev-bonus`,
 `expected`, `threshold-20`, `threshold-30`, and archived learner snapshots
 (saved every `--snapshot-every` updates, keeping `--archive-size`); the rest
 are majority or full self-play.
@@ -254,8 +269,8 @@ keeping the top `--finalists` alongside the final averaged model.
 Only the single best development candidate is evaluated on held-out schedules
 (`--validation-random-state`), keeping held-out confidence intervals unbiased.
 Validation reports paired split-tie win-rate and rating differences versus
-`decision` at every requested table size (`--validation-games`, default 10,000,
-at the 2-player and 5-player headline gates; `--size-games`, default 2,000, at
+`decision` at every requested table size (`--validation-games`, default 5,000,
+at the 2-player and 5-player headline gates; `--size-games`, default 1,500, at
 the remaining sizes), prints the selected `[params]`, and optionally writes a
 complete bot file to `--output FILE.toml`.
 
