@@ -4,6 +4,12 @@ bug_reports/
 # tournament results saved from the tournament window
 tournament_results/
 
+# Optuna training studies
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
 # scratchwork and temporary files
 scratch/
 
