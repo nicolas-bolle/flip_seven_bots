@@ -58,4 +58,6 @@ uv run pyright              # type checking
 CI runs lint, type checking, and the tests, and requires at least 80% branch
 coverage. Pylance in VS Code reads the same pyright settings from
 `pyproject.toml`, so the editor reports the same type errors as CI.
-Training integrations are not yet implemented.
+See [Train DecisionBot](docs/writing-bots.md#train-decisionbot) and
+[Train ReinforcementBot](docs/writing-bots.md#train-reinforcementbot) for the
+optional `training` group scripts.

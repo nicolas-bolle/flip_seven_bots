@@ -214,6 +214,66 @@ repository root can use `from bots.training.decision import TrainingOptions, tra
 `(losing_aggression, winning_conservativeness)` tuple without parsing CLI
 arguments; `TrainingOptions` fields match the command-line options.
 
+## Train ReinforcementBot
+
+From the repository root:
+
+```shell
+uv run --group training python bots/training/reinforcement.py --jobs 4
+```
+
+The trainer uses PyTorch from the optional `training` group (CPU wheel on
+Linux) to learn the win-probability model behind `ReinforcementBot` via
+`TD(lambda)` value learning. Each update plays `--games-per-update` (default
+128) base-game matches across `--table-sizes` (default `2..10`), with learner
+seats exploring via a Boltzmann distribution whose temperature falls linearly
+from `--tau-start` to `--tau-end` over `--anneal-updates` updates. Half of
+training tables mix one or two learners with `decision`, `ev-bonus`,
+`expected`, `threshold-20`, `threshold-30`, and archived learner snapshots
+(saved every `--snapshot-every` updates, keeping `--archive-size`); the rest
+are majority or full self-play.
+
+States are recorded for each learner at decision points and clean round
+boundaries, matching the states queried by one-step lookahead. Targets blend
+one-step bootstrap predictions from an exponential moving-average target model
+(`--ema-decay`) with terminal split-tie win credit (`1/k` for a `k`-way tie)
+using `--td-lambda` (default `0.97`, since `lambda` steps per decision rather
+than per round). The model learns one shared 15-feature vector plus L2-penalized
+per-table-size offsets (`--delta-l2`), then folds them into flat `weights_2`
+through `weights_10` tuples rounded to six significant digits.
+
+Checkpoints are written atomically to `--checkpoint` (default
+`reinforcement-checkpoint.pt`, git-ignored) every `--checkpoint-every` updates
+and at completion. Rerun with the same checkpoint and a larger `--updates` to
+continue; `--anneal-updates` keeps the exploration schedule fixed across
+resumptions, and changing protocol settings raises an error. Every
+`--eval-every` updates (`0` to disable), the averaged model is scored on fixed
+development schedules (`--development-games`, seeded from `--random-state`),
+keeping the top `--finalists` alongside the final averaged model.
+
+Only the single best development candidate is evaluated on held-out schedules
+(`--validation-random-state`), keeping held-out confidence intervals unbiased.
+Validation reports paired split-tie win-rate and rating differences versus
+`decision` at every requested table size (`--validation-games`, default 10,000,
+at the 2-player and 5-player headline gates; `--size-games`, default 2,000, at
+the remaining sizes), prints the selected `[params]`, and optionally writes a
+complete bot file to `--output FILE.toml`.
+
+For a quick end-to-end smoke check:
+
+```shell
+uv run --group training python bots/training/reinforcement.py \
+  --updates 2 --anneal-updates 4 --games-per-update 4 \
+  --eval-every 2 --development-games 2 \
+  --validation-games 6 --size-games 4 \
+  --checkpoint scratch/reinforcement-smoke.pt \
+  --output scratch/reinforcement-smoke.toml --jobs 1 --quiet
+```
+
+From Python (running from the repository root),
+`from bots.training.reinforcement import TrainingOptions, train` returns the
+`weights_2..weights_10` dictionary directly.
+
 ## Debug a game
 
 Press F1 in the game window to save a bug report, then rebuild the game with

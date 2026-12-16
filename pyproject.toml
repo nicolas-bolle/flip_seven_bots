@@ -52,4 +52,14 @@ dev = [
 ]
 training = [
     "optuna>=5.1.0",
+    "torch>=2.15.0",
 ]
+
+# Training only needs CPU PyTorch; the default Linux wheels bundle gigabytes of CUDA.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

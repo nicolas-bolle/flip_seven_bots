@@ -10,6 +10,9 @@ tournament_results/
 *.sqlite3-wal
 *.sqlite3-shm
 
+# Reinforcement training checkpoints
+*.pt
+
 # scratchwork and temporary files
 scratch/
 

@@ -1,0 +1,264 @@
+import copy
+import math
+from pathlib import Path
+from random import Random
+from types import ModuleType
+
+import pytest
+
+from flip_seven_bots.bots import BotSpec, ReinforcementBot, resolve
+from flip_seven_bots.bots.reinforcement import NUM_FEATURES
+from flip_seven_bots.game import Game, Hit, Rules, Stay
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def training(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    pytest.importorskip('torch')
+    monkeypatch.syspath_prepend(str(REPOSITORY))
+    from bots.training import reinforcement
+
+    return reinforcement
+
+
+def small_options(training: ModuleType, tmp_path: Path, **changes: object):
+    settings: dict[str, object] = {
+        'checkpoint': tmp_path / 'checkpoint.pt',
+        'updates': 2,
+        'anneal_updates': 4,
+        'games_per_update': 4,
+        'snapshot_every': 2,
+        'checkpoint_every': 2,
+        'eval_every': 2,
+        'development_games': 2,
+        'table_sizes': (2, 5),
+        'validation_games': 2,
+        'size_games': 2,
+        'jobs': 1,
+        'quiet': True,
+    }
+    return training.TrainingOptions(**{**settings, **changes})
+
+
+@pytest.mark.parametrize(
+    ('terminal', 'td_lambda', 'expected'),
+    [
+        (0.5, 0.0, [0.9, 0.4, 0.5]),
+        (1.0, 0.5, [0.5 * 0.9 + 0.5 * 0.7, 0.7, 1.0]),
+        (0.5, 1.0, [0.5, 0.5, 0.5]),
+    ],
+)
+def test_td_lambda_returns(
+    training: ModuleType, terminal: float, td_lambda: float, expected: list[float]
+) -> None:
+    assert training.td_lambda_returns([0.2, 0.9, 0.4], terminal, td_lambda) == (
+        pytest.approx(expected)
+    )
+    assert training.td_lambda_returns([], terminal, td_lambda) == []
+
+
+def test_model_folds_shared_and_per_size_weights(training: ModuleType) -> None:
+    torch = pytest.importorskip('torch')
+
+    model = training.HierarchicalValueModel(torch.Generator().manual_seed(0))
+    with torch.no_grad():
+        model.delta[3] = 1.0
+    folded = model.export()
+    assert len(folded) == 9
+    assert folded[3] == pytest.approx([w + 1.0 for w in model.shared.tolist()])
+    assert folded[0] == pytest.approx(model.shared.tolist())
+    features = torch.arange(NUM_FEATURES, dtype=torch.float32).repeat(2, 1)
+    logits = model(features, torch.tensor([0, 3]))
+    for logit, row in zip(logits.tolist(), (folded[0], folded[3])):
+        assert logit == pytest.approx(sum(w * i for i, w in enumerate(row)), rel=1e-4)
+
+
+def test_target_model_moves_toward_the_model(training: ModuleType) -> None:
+    torch = pytest.importorskip('torch')
+
+    model = training.HierarchicalValueModel()
+    target = copy.deepcopy(model)
+    with torch.no_grad():
+        model.shared += 1.0
+    before = target.shared.clone()
+    training.update_target(target, model, 0.75)
+    assert torch.allclose(target.shared, before + 0.25)
+    assert torch.equal(target.delta, model.delta)
+
+
+def test_exploration_follows_the_values_as_the_temperature_falls(
+    training: ModuleType,
+) -> None:
+    bot = ReinforcementBot.from_weights([(0.0, 5.0) + (0.0,) * (NUM_FEATURES - 2)] * 9)
+    game = Game(3, random_state=1)
+    game.apply(Hit())
+    view = game.view(game.current_player or 0)
+    rng = Random(0)
+    cold = {training.explore(view, bot, 1e-6, rng) for _ in range(20)}
+    assert cold == {bot.choose(view)}
+    hot = {training.explore(view, bot, 100.0, rng) for _ in range(60)}
+    assert hot == {Hit(), Stay()}
+
+
+def test_training_games_record_decision_and_round_boundary_states(
+    training: ModuleType,
+) -> None:
+    bots = [
+        ReinforcementBot.zero(),
+        resolve('threshold-20')(1),
+        ReinforcementBot.zero(),
+    ]
+    rules = Rules(target_score=60)
+    episode = training.play_training_game(
+        bots, [0, 2], tau=0.05, random_state=5, rules=rules
+    )
+    assert episode.table_size == 3
+    assert episode.winners
+    assert set(episode.states) == {0, 2}
+    for states in episode.states.values():
+        assert len(states) > 5
+        assert all(len(f) == NUM_FEATURES for f in states)
+        assert all(math.isfinite(x) for f in states for x in f)
+        assert any(not any(f[5:]) for f in states)
+    again = training.play_training_game(
+        [
+            ReinforcementBot.zero(),
+            resolve('threshold-20')(1),
+            ReinforcementBot.zero(),
+        ],
+        [0, 2],
+        tau=0.05,
+        random_state=5,
+        rules=rules,
+    )
+    assert again == episode
+
+
+def test_batch_targets_are_lambda_returns_of_the_target_model(
+    training: ModuleType,
+) -> None:
+    torch = pytest.importorskip('torch')
+
+    episode = training.Episode(
+        3, (0, 1), {0: [(1.0,) + (0.0,) * 14] * 3, 2: [(1.0,) + (0.0,) * 14] * 2}
+    )
+    target = training.HierarchicalValueModel()
+    with torch.no_grad():
+        target.shared.zero_()
+    features, sizes, targets = training.build_batch([episode], target, 1.0)
+    assert features.shape == (5, NUM_FEATURES)
+    assert sizes.tolist() == [1] * 5
+    assert targets.tolist() == [0.5, 0.5, 0.5, 0.0, 0.0]
+    _, _, bootstrapped = training.build_batch([episode], target, 0.0)
+    assert bootstrapped.tolist() == [0.5, 0.5, 0.5, 0.5, 0.0]
+
+
+@pytest.mark.parametrize(
+    ('name', 'value'),
+    [
+        ('updates', 0),
+        ('anneal_updates', 0),
+        ('games_per_update', 0),
+        ('development_games', 1),
+        ('validation_games', 1),
+        ('size_games', 1),
+        ('td_lambda', 1.5),
+        ('td_lambda', math.nan),
+        ('ema_decay', 1.0),
+        ('lr', 0.0),
+        ('tau_end', math.nan),
+        ('delta_l2', -1.0),
+        ('eval_every', -1),
+        ('table_sizes', ()),
+        ('table_sizes', (1, 2)),
+        ('table_sizes', (2, 11)),
+        ('validation_random_state', 42),
+        ('jobs', 0),
+        ('output', Path('bot.pt')),
+    ],
+)
+def test_options_reject_invalid_settings(
+    training: ModuleType, name: str, value: object
+) -> None:
+    with pytest.raises(training.TrainingConfigurationError):
+        training.TrainingOptions(**{name: value})
+
+
+def test_checkpoint_resume_matches_uninterrupted_training(
+    training: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checkpoint = tmp_path / 'nested' / 'resume.pt'
+    output = tmp_path / 'result.toml'
+
+    first = training.train(small_options(training, tmp_path, checkpoint=checkpoint))
+    assert checkpoint.is_file()
+    assert set(first) == {f'weights_{size}' for size in range(2, 11)}
+    assert isinstance(ReinforcementBot(**first), ReinforcementBot)
+
+    with pytest.raises(
+        training.TrainingConfigurationError, match='incompatible.*td_lambda'
+    ):
+        training.train(
+            small_options(
+                training, tmp_path, checkpoint=checkpoint, updates=4, td_lambda=0.5
+            )
+        )
+    with pytest.raises(training.TrainingConfigurationError, match='below'):
+        training.train(
+            small_options(training, tmp_path, checkpoint=checkpoint, updates=1)
+        )
+
+    resumed = training.train(
+        small_options(
+            training, tmp_path, checkpoint=checkpoint, output=output, updates=4
+        )
+    )
+    uninterrupted_path = tmp_path / 'uninterrupted.pt'
+    uninterrupted = training.train(
+        small_options(training, tmp_path, checkpoint=uninterrupted_path, updates=4)
+    )
+    assert resumed == uninterrupted
+    assert BotSpec.load(output).params == resumed
+
+    left = training.torch.load(checkpoint, weights_only=True)
+    right = training.torch.load(uninterrupted_path, weights_only=True)
+    assert left['update'] == right['update'] == 4
+    assert left['rng'] == right['rng']
+    assert left['archive'] == right['archive']
+    assert left['finalists'] == right['finalists']
+    for key in ('model', 'target'):
+        for param_name in left[key]:
+            assert training.torch.equal(left[key][param_name], right[key][param_name])
+
+    report = capsys.readouterr().out
+    assert 'Held-out validation' in report
+    assert '5 players (default league + candidate)' in report
+
+
+def test_corrupt_checkpoint_raises_configuration_error(
+    training: ModuleType, tmp_path: Path
+) -> None:
+    corrupt = tmp_path / 'corrupt.pt'
+    corrupt.write_bytes(b'not a torch checkpoint')
+    with pytest.raises(training.TrainingConfigurationError, match='cannot resume'):
+        training.train(small_options(training, tmp_path, checkpoint=corrupt))
+
+
+def test_command_line_prints_params_and_reports_bad_options(
+    training: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checkpoint = tmp_path / 'checkpoint.pt'
+    common = [
+        '--checkpoint', str(checkpoint), '--updates', '1', '--anneal-updates', '2',
+        '--games-per-update', '2', '--table-sizes', '2', '--eval-every', '0',
+        '--validation-games', '2', '--size-games', '2', '--jobs', '1', '--quiet',
+    ]  # fmt: skip
+    training.main(common)
+    out = capsys.readouterr().out
+    assert '[params]' in out
+    assert 'weights_10 = [' in out
+
+    with pytest.raises(SystemExit):
+        training.main([*common, '--td-lambda', '0.1'])
+    assert 'incompatible checkpoint settings' in capsys.readouterr().err

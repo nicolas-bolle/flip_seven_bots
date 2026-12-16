@@ -93,6 +93,7 @@ Rules notes:
 | `ExpectedValueBot` | `expected` | `expected` | Hits only if one more card is expected to raise its round score |
 | `EVWithBonus` | `ev-bonus` | `ev-bonus` | Like `ExpectedValueBot`, but adds `value_n` to each non-busting hit outcome that leaves it holding `n` number cards |
 | `DecisionBot` | `decision` | `decision` | Adjusts hit/stay for the standings and uses specific policies for base-game action cards |
+| `ReinforcementBot` | `reinforcement` | `reinforcement` | Picks the move whose resulting state has the best learned win probability, from one-step lookahead |
 
 All of them support every decision in every game mode. The command line and
 setup screens take a bot by name or by the path of a bot file; `flip7 bots`
@@ -125,6 +126,24 @@ draws (or an early bust or Flip 7); it does not play out deferred actions or
 future turns. Tied targets use legal move order. Vengeance-only target choices
 prefer the first eligible opponent; card picks and Brutal bonus decisions use
 the first legal move.
+
+`ReinforcementBot` takes nine weight tuples, `weights_2` through `weights_10`,
+one for each table size. Each holds 15 floats, listed in
+`bots.reinforcement.FEATURE_NAMES`, for a logistic model of split-tie win
+probability from public state features: live-score margins and endgame cliffs,
+natural draw survival, `Second Chance` shields, hand progression toward Flip 7,
+unbanked exposure, remaining deck richness, and race-weighted opponent threats.
+Finished games are valued exactly (`1/k` for a `k`-way tie, `0` for a loss).
+To decide a hit or stay, or a Freeze, Flip Three, or `Second Chance` target in
+the base game, the bot evaluates each option with exact one-step rules
+lookahead (resolving immediate self-Freeze and duplicate `Second Chance`
+choices, and using `policies.flip_three_outcomes` with the 64-draw exact budget
+and 64-sample fallback for Flip Three). Exact hit/stay ties favor staying, and
+tied targets use legal move order. Its play is deterministic and requires no
+PyTorch at runtime. Variant-only decisions in With a Vengeance and Brutal Mode
+use `DecisionBot`'s fallbacks. The bundled `reinforcement` preset currently
+holds untrained zero weights (neutral `0.5` nonterminal values); see
+[Train ReinforcementBot](writing-bots.md#train-reinforcementbot) to train it.
 
 ## Playing games
 

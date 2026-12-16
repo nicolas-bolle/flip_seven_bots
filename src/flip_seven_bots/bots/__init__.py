@@ -5,6 +5,7 @@ from .base import Bot, BotFactory, fresh
 from .decision import DecisionBot
 from .files import BotSpec
 from .library import available, resolve
+from .reinforcement import ReinforcementBot
 from .simple import EVWithBonus, ExpectedValueBot, RandomBot, ThresholdBot
 
 __all__ = [
@@ -15,6 +16,7 @@ __all__ = [
     'EVWithBonus',
     'ExpectedValueBot',
     'RandomBot',
+    'ReinforcementBot',
     'ThresholdBot',
     'available',
     'fresh',
