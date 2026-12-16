@@ -4,7 +4,14 @@ from pathlib import Path
 import pygame
 import pytest
 
-from flip_seven_bots.bots import BotSpec, ExpectedValueBot, ThresholdBot, available
+from flip_seven_bots.bots import (
+    BotSpec,
+    DecisionBot,
+    ExpectedValueBot,
+    NileBot,
+    ThresholdBot,
+    available,
+)
 from flip_seven_bots.gui.play.options import (
     MAX_PLAYERS_PER_GAME,
     MIN_PLAYERS_PER_GAME,
@@ -49,12 +56,13 @@ def test_setup_starts_a_base_game_with_the_default_seats() -> None:
     assert not scene.result.vengeance and not scene.result.brutal
     assert [seat.name for seat in scene.result.seats] == [
         'Human',
-        'Threshold 30',
+        'Nile',
+        'Decision',
         'Expected value',
     ]
-    assert isinstance(scene.result.seats[1].bot, ThresholdBot)
-    assert scene.result.seats[1].bot.threshold == 30
-    assert isinstance(scene.result.seats[2].bot, ExpectedValueBot)
+    assert isinstance(scene.result.seats[1].bot, NileBot)
+    assert isinstance(scene.result.seats[2].bot, DecisionBot)
+    assert isinstance(scene.result.seats[3].bot, ExpectedValueBot)
 
 
 def test_setup_edits_mode_and_seats_and_cycles_bot_names() -> None:
@@ -63,8 +71,10 @@ def test_setup_edits_mode_and_seats_and_cycles_bot_names() -> None:
     click(scene, BRUTAL_BUTTON)
     replace_field(scene, _row_rects(0)[0], 'Ann')
     replace_field(scene, _row_rects(1)[0], 'Ann')
-    click(scene, _row_rects(1)[1])  # threshold-30 -> threshold-40
-    click(scene, _row_rects(2)[2])
+    for _ in range(5):  # nile -> human -> random -> threshold-20, -30, -40
+        click(scene, _row_rects(1)[1])
+    click(scene, _row_rects(2)[2])  # remove decision
+    click(scene, _row_rects(2)[2])  # remove expected
     click(scene, ADD_BUTTON)
     for _ in range(5):  # human -> random -> threshold-20, -30, -40 -> expected
         click(scene, _row_rects(2)[1])

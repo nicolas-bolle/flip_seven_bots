@@ -214,6 +214,83 @@ repository root can use `from bots.training.decision import TrainingOptions, tra
 `(losing_aggression, winning_conservativeness)` tuple without parsing CLI
 arguments; `TrainingOptions` fields match the command-line options.
 
+## Train NileBot
+
+`NileBot` is a reinforcement learning bot, named for the Nile monitor under the
+monitor lizard [naming scheme](reference.md#included-bots) for model bots. Each
+run trains the weights for one table size (`--players`, default 2) and
+replaces only that size's `weights_N` in the `--output` bot file, creating the
+file with zero weights for the other sizes if it is missing. Train each size
+separately, optionally warm-starting from a size already trained with
+`--init FILE.toml --init-players M` (both required together; `FILE` may be the
+same as `--output`). From the repository root:
+
+```shell
+preset=src/flip_seven_bots/bots/presets/nile.toml
+uv run --group training python bots/training/nile.py \
+  --players 2 --output $preset
+for n in 3 4 5 6 7 8 9 10; do
+  uv run --group training python bots/training/nile.py \
+    --players $n --init $preset --init-players $((n - 1)) --output $preset
+done
+```
+
+The trainer uses PyTorch from the optional `training` group (CPU wheel on
+Linux) to learn the win-probability model behind `NileBot` via
+`TD(lambda)` value learning. Each update plays `--games-per-update` base-game
+matches at the chosen table size in parallel across `--jobs` `torch`-free
+worker processes (default `-1`: all CPUs, producing bit-identical results to
+`--jobs 1`). The default scales with table size, from 256 games at 2 players to
+64 at 10, keeping about 17,500 table states per update
+(`DEFAULT_GAMES_PER_UPDATE`). Learner seats explore via a Boltzmann
+distribution whose temperature falls linearly from `--tau-start` (default
+`0.06`, or `0.03` when warm-starting) to `--tau-end` over `--anneal-updates`
+updates (using `--explore-flip-samples`, default 16, during noisy `Flip Three`
+exploration while keeping 64 samples at inference).
+
+Opponents come from `LEAGUE`, an ordered list of mostly `decision` with
+`threshold-30` and `threshold-20` mixed in; an `n`-player table uses its first
+`n - 1` entries (for 4 players: `decision`, `threshold-30`, `threshold-20`).
+30% of training tables seat one or two learners among a random subset of those
+opponents, so a single learner faces exactly that field. The other 70% are
+majority or full self-play, with any spare seats taken by archived learner
+snapshots (saved every `--snapshot-every` updates, keeping `--archive-size`),
+or by league opponents before the first snapshot. Changing `LEAGUE` or its
+bots makes existing checkpoints incompatible.
+
+States are recorded for each learner at decision points and clean round
+boundaries, matching the states queried by one-step lookahead. Targets blend
+one-step bootstrap predictions from an exponential moving-average target model
+(`--ema-decay`) with terminal split-tie win credit (`1/k` for a `k`-way tie)
+using `--td-lambda`. Because `lambda` decays once per recorded state and a
+round records about four states per player, the default depends on table size
+(`DEFAULT_TD_LAMBDA`: `0.97` at 2 players up to `0.994` at 10), keeping the
+`1 / (1 - lambda)` horizon near four rounds. The model is a single 15-feature
+logistic weight vector, rounded to six significant digits on output.
+
+Checkpoints are written atomically to `--checkpoint` (default
+`scratch/nile-<players>p.pt`, git-ignored) every `--checkpoint-every` updates
+and at completion. Rerun with the same checkpoint and a larger `--updates` to
+continue; `--anneal-updates` keeps the exploration schedule fixed across
+resumptions, and changing protocol settings (including the table size and
+warm-start weights) raises an error. At completion the trainer prints the
+averaged model's `weights_N` and, with `--output FILE.toml`, writes it into that
+bot file. The trainer does no evaluation; measure the result separately, for
+example with `flip7 tournament` against the opponents you care about.
+
+For a quick end-to-end smoke check:
+
+```shell
+uv run --group training python bots/training/nile.py \
+  --players 3 --updates 2 --anneal-updates 4 --games-per-update 4 \
+  --checkpoint scratch/nile-smoke.pt \
+  --output scratch/nile-smoke.toml --jobs 1 --quiet
+```
+
+From Python (running from the repository root),
+`from bots.training.nile import TrainingOptions, train` returns the
+trained weight tuple for `TrainingOptions.players` directly.
+
 ## Debug a game
 
 Press F1 in the game window to save a bug report, then rebuild the game with

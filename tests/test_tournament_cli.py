@@ -23,10 +23,10 @@ from flip_seven_bots.tournament.cli import (
 def test_default_lineup_and_settings() -> None:
     options = parse_options([])
     assert list(options.bots) == [
-        'Threshold 20',
-        'Threshold 30',
-        'Expected value',
+        'Nile',
         'Decision',
+        'Expected value',
+        'Threshold 30',
     ]
     assert (options.games, options.players_per_game, options.rules) == (
         1000,

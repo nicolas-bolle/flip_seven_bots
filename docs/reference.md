@@ -93,6 +93,12 @@ Rules notes:
 | `ExpectedValueBot` | `expected` | `expected` | Hits only if one more card is expected to raise its round score |
 | `EVWithBonus` | `ev-bonus` | `ev-bonus` | Like `ExpectedValueBot`, but adds `value_n` to each non-busting hit outcome that leaves it holding `n` number cards |
 | `DecisionBot` | `decision` | `decision` | Adjusts hit/stay for the standings and uses specific policies for base-game action cards |
+| `NileBot` | `nile` | `nile` | Picks the move whose resulting state has the best learned win probability, from one-step lookahead |
+
+New model bots are named after monitor lizard species (genus *Varanus*),
+because "monitor" has seven letters, like Flip 7. `NileBot`, the first,
+is named for the Nile monitor (*Varanus niloticus*). The basic legacy bots
+were not given the honor of monitor-derived names.
 
 All of them support every decision in every game mode. The command line and
 setup screens take a bot by name or by the path of a bot file; `flip7 bots`
@@ -126,6 +132,25 @@ future turns. Tied targets use legal move order. Vengeance-only target choices
 prefer the first eligible opponent; card picks and Brutal bonus decisions use
 the first legal move.
 
+`NileBot` is trained by reinforcement learning. It takes nine weight tuples,
+`weights_2` through `weights_10`, one for each table size. Each holds 15
+floats, listed in
+`bots.nile.FEATURE_NAMES`, for a logistic model of split-tie win
+probability from public state features: live-score margins and endgame cliffs,
+natural draw survival, `Second Chance` shields, hand progression toward Flip 7,
+unbanked exposure, remaining deck richness, and race-weighted opponent threats.
+Finished games are valued exactly (`1/k` for a `k`-way tie, `0` for a loss).
+To decide a hit or stay, or a Freeze, Flip Three, or `Second Chance` target in
+the base game, the bot evaluates each option with exact one-step rules
+lookahead (resolving immediate self-Freeze and duplicate `Second Chance`
+choices, and using `policies.flip_three_outcomes` with the 64-draw exact budget
+and 64-sample fallback for Flip Three). Exact hit/stay ties favor staying, and
+tied targets use legal move order. Its play is deterministic and requires no
+PyTorch at runtime. Variant-only decisions in With a Vengeance and Brutal Mode
+use `DecisionBot`'s fallbacks. The bundled `nile` preset holds weights trained
+separately for each table size; see
+[Train NileBot](writing-bots.md#train-nilebot) to retrain them.
+
 ## Playing games
 
 ### In a window
@@ -134,8 +159,8 @@ the first legal move.
 uv run flip7 play
 ```
 
-The setup screen starts with a player named Human, a bot that stays at 30 points, and
-an expected value bot. Choose the game mode, edit player names, click a
+The setup screen starts with a player named Human and the Nile, Decision, and
+Expected value bots. Choose the game mode, edit player names, click a
 player's bot to cycle through Human and the available bots, add or remove
 seats (up to ten), then press Start. Click a name to edit it; Ctrl+A clears
 the field.
@@ -417,7 +442,7 @@ and, with `--output`, saves `games.csv`, `summary.csv`, `differences.csv`, and `
 
 | Option | Effect |
 | --- | --- |
-| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Threshold 20, Threshold 30, Expected value, and Decision |
+| `--bot [NAME=]BOT` | Add a bot by name or `.toml` path (see [Included bots](#included-bots)); duplicate names are numbered. Default lineup: Nile, Decision, Expected value, and Threshold 30 |
 | `--games N` | Number of games (default 1000) |
 | `--players-per-game N` | Bots seated in each game (default: all, up to 10) |
 | `--random-state N` | Random state for seating, decks, and bots |
@@ -435,10 +460,10 @@ and, with `--output`, saves `games.csv`, `summary.csv`, `differences.csv`, and `
 uv run flip7 tournament
 ```
 
-The window defaults to 1000 games with Threshold 20, Threshold 30, Expected
-value, and Decision. The setup screen lets you choose the game
+The window defaults to 1000 games with Nile, Decision, Expected value, and
+Threshold 30. The setup screen lets you choose the game
 mode, number of games, players per game, random state, workers, and up to ten bots;
-click a bot to cycle through the available names. Tournament
+click a bot to cycle through the available names. **Add bot** adds a Nile row. Tournament
 options run in the terminal unless you add `--gui`. To prefill setup instead
 of starting immediately, use `--gui --setup` with your options.
 

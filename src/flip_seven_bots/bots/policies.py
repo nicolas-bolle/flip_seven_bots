@@ -6,7 +6,7 @@ decision, already narrowed by the caller, alongside the view. Lookahead runs
 inside ``view.trial()``, so the view is left as it was found.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from random import Random
 
 from flip_seven_bots.game import (
@@ -23,6 +23,9 @@ from flip_seven_bots.game import (
 
 _FLIP_EXACT_DRAW_BUDGET = 64
 _FLIP_SAMPLES = 64
+
+_FlipEvaluation = Callable[[GameView], tuple[float, ...]]
+_SecondChancePolicy = Callable[[GameView, ChooseTarget], Move]
 
 
 def first_legal(view: GameView) -> Move:
@@ -80,24 +83,27 @@ def hit_outlook(
     total = 0.0
     copies = 0
     busts = 0
-    for card, count in cards:
-        with view.trial():
-            view.apply(decision.hit())
-            view.deal(card)
-            bonus = _hand_size_bonus(view, decision.player, round_number, held, bonuses)
-            if isinstance(view.decision, FlipSevenBonus):
-                view.apply(TakeBonus())
-            result = view.last_round
-            if result is not None and result.round_number == round_number:
-                score = result.scores[decision.player]
-                # Without a Flip 7, only a bust can end the round on this draw.
-                busted = result.flip_seven_player is None
-            else:
-                score = view.score(decision.player)
-                busted = view.players[decision.player].is_busted
-            total += count * (score + bonus)
-            busts += count * busted
-        copies += count
+    with view.trial():
+        view.apply(decision.hit())
+        for card, count in cards:
+            with view.trial():
+                view.deal(card)
+                bonus = _hand_size_bonus(
+                    view, decision.player, round_number, held, bonuses
+                )
+                if isinstance(view.decision, FlipSevenBonus):
+                    view.apply(TakeBonus())
+                result = view.last_round
+                if result is not None and result.round_number == round_number:
+                    score = result.scores[decision.player]
+                    # Without a Flip 7, only a bust can end the round on this draw.
+                    busted = result.flip_seven_player is None
+                else:
+                    score = view.score(decision.player)
+                    busted = view.players[decision.player].is_busted
+                total += count * (score + bonus)
+                busts += count * busted
+            copies += count
     return total / copies, busts / copies
 
 
@@ -152,17 +158,17 @@ def freeze_target(
         and all(card.kind is not CardType.ZERO for card in view.me.cards)
     ):
         # Evaluate a normal turn instead of resolving the pending Freeze.
-        state = view.state.copy()
-        turn = HitOrStay(seat, can_stay=True)
-        state.set(state, 'tasks', ())
-        state.set_waiting(turn)
-        turn_view = GameView(state, view.rules, seat)
-        if isinstance(
-            choose_risk_adjusted_hit(
-                turn_view, turn, losing_aggression, winning_conservativeness
-            ),
-            Stay,
-        ):
+        with view.trial():
+            turn = HitOrStay(seat, can_stay=True)
+            view.state.set(view.state, 'tasks', ())
+            view.state.set_waiting(turn)
+            would_stay = isinstance(
+                choose_risk_adjusted_hit(
+                    view, turn, losing_aggression, winning_conservativeness
+                ),
+                Stay,
+            )
+        if would_stay:
             return decision.choose(seat)
     scores = _live_scores(view)
     opponents = (target for target in decision.targets if target != seat)
@@ -180,43 +186,124 @@ def best_flip_three_target(view: GameView, decision: ChooseTarget) -> Move:
     if len(decision.targets) == 1:
         return decision.moves[0]
 
+    round_number = view.round_number
+
+    def evaluate(after: GameView) -> tuple[float, ...]:
+        result = after.last_round
+        if result is not None and result.round_number == round_number:
+            return result.totals
+        return _live_scores(after)
+
     def margin(target: int) -> float:
-        with view.trial():
-            round_number = view.round_number
-            view.apply(decision.choose(target))
-            with view.trial():
-                scores = _exact_flip_scores(
-                    view, target, round_number, 3, iter(range(_FLIP_EXACT_DRAW_BUDGET))
-                )
-            if scores is None:
-                scores = _sampled_flip_scores(view, target, round_number)
-            return _lead(scores, decision.player)
+        scores = flip_three_outcomes(view, decision, target, evaluate)
+        return _lead(scores, decision.player)
 
     return decision.choose(max(decision.targets, key=margin))
 
 
+def flip_three_outcomes(
+    view: GameView,
+    decision: ChooseTarget,
+    target: int,
+    evaluate: _FlipEvaluation,
+    give_second_chance: _SecondChancePolicy = second_chance_target,
+    *,
+    samples: int = _FLIP_SAMPLES,
+) -> tuple[float, ...]:
+    """Average leaf evaluations for one target, restoring the view afterward."""
+    with view.trial():
+        round_number = view.round_number
+        view.apply(decision.choose(target))
+        outcome = None
+        if not _exceeds_exact_flip_budget(view, target):
+            with view.trial():
+                outcome = _exact_flip_scores(
+                    view,
+                    target,
+                    round_number,
+                    3,
+                    iter(range(_FLIP_EXACT_DRAW_BUDGET)),
+                    evaluate,
+                    give_second_chance,
+                )
+        if outcome is None:
+            outcome = _sampled_flip_scores(
+                view,
+                target,
+                round_number,
+                evaluate,
+                give_second_chance,
+                samples=samples,
+            )
+        return outcome
+
+
+def _exceeds_exact_flip_budget(view: GameView, target: int) -> bool:
+    """Return True only when 3-draw exact enumeration is guaranteed to exceed budget."""
+    state = view.state
+    if state.draw_count < 3:
+        return False
+    player = state.players[target]
+    if not player.is_active:
+        return False
+    cards = player.cards
+    number_count = sum(card.is_number for card in cards)
+    if number_count >= 6:
+        return False
+
+    draw_pile = state.draw_pile
+    distinct = 0
+    bust_types = 0
+    has_shield = any(card.kind is CardType.SECOND_CHANCE for card in cards)
+    held_values = () if has_shield else {card.value for card in cards if card.is_number}
+    for card, count in draw_pile.items():
+        if not count:
+            continue
+        distinct += 1
+        if (
+            not has_shield
+            and card.is_number
+            and card.kind is not CardType.UNLUCKY_SEVEN
+            and card.value in held_values
+        ):
+            bust_types += 1
+
+    safe_1 = distinct - bust_types
+    min_draws = distinct + safe_1 * max(0, distinct - 1)
+    if number_count < 5:
+        min_draws += safe_1 * max(0, safe_1 - 2) * max(0, distinct - 2)
+    return min_draws > _FLIP_EXACT_DRAW_BUDGET
+
+
 def _flip_outcome(
-    view: GameView, target: int, round_number: int, remaining: int
+    view: GameView,
+    target: int,
+    round_number: int,
+    remaining: int,
+    evaluate: _FlipEvaluation,
+    give_second_chance: _SecondChancePolicy,
 ) -> tuple[float, ...] | None:
-    """Return live scores at the end of the flip, or None if another draw is due."""
+    """Evaluate the end of the flip, or return None if another draw is due."""
     if isinstance(view.decision, FlipSevenBonus):
         view.apply(TakeBonus())
     result = view.last_round
-    if result is not None and result.round_number == round_number:
-        return result.totals
-    if not remaining or not view.players[target].is_active:
-        return _live_scores(view)
+    if (result is not None and result.round_number == round_number) or not view.players[
+        target
+    ].is_active:
+        return evaluate(view)
 
-    # A duplicate Second Chance interrupts the flip immediately; other target
-    # choices are deferred until all three draws are over.
+    # A duplicate Second Chance interrupts the flip immediately (including on
+    # the third draw before FinishFlip runs); other target choices are deferred.
     pending = view.decision
     if (
         isinstance(pending, ChooseTarget)
         and pending.card.kind is CardType.SECOND_CHANCE
     ):
-        view.apply(second_chance_target(view, pending))
-    if view.card_for != target:
-        return _live_scores(view)
+        view.apply(give_second_chance(view, pending))
+        if isinstance(view.decision, FlipSevenBonus):
+            view.apply(TakeBonus())
+    if not remaining or view.card_for != target:
+        return evaluate(view)
     return None
 
 
@@ -226,12 +313,16 @@ def _exact_flip_scores(
     round_number: int,
     remaining: int,
     budget: Iterator[int],
+    evaluate: _FlipEvaluation,
+    give_second_chance: _SecondChancePolicy,
 ) -> tuple[float, ...] | None:
     """Enumerate weighted draw branches, or return None when the draw budget runs out."""
-    outcome = _flip_outcome(view, target, round_number, remaining)
+    outcome = _flip_outcome(
+        view, target, round_number, remaining, evaluate, give_second_chance
+    )
     if outcome is not None:
         return outcome
-    totals = [0.0] * len(view.players)
+    totals: list[float] = []
     copies = 0
     for card, count in view.next_cards():
         if next(budget, None) is None:
@@ -239,12 +330,20 @@ def _exact_flip_scores(
         with view.trial():
             view.deal(card)
             scores = _exact_flip_scores(
-                view, target, round_number, remaining - 1, budget
+                view,
+                target,
+                round_number,
+                remaining - 1,
+                budget,
+                evaluate,
+                give_second_chance,
             )
         if scores is None:
             return None
-        for seat, score in enumerate(scores):
-            totals[seat] += count * score
+        if not copies:
+            totals = [0.0] * len(scores)
+        for index, score in enumerate(scores):
+            totals[index] += count * score
         copies += count
     if not copies:
         raise ValueError('no cards are available to draw during Flip Three')
@@ -252,23 +351,35 @@ def _exact_flip_scores(
 
 
 def _sampled_flip_scores(
-    view: GameView, target: int, round_number: int
+    view: GameView,
+    target: int,
+    round_number: int,
+    evaluate: _FlipEvaluation,
+    give_second_chance: _SecondChancePolicy,
+    *,
+    samples: int = _FLIP_SAMPLES,
 ) -> tuple[float, ...]:
     # Use the same random streams for every target, even if some flips stop early.
     random_states = Random(0)
-    totals = [0.0] * len(view.players)
-    for _ in range(_FLIP_SAMPLES):
+    totals: list[float] = []
+    for sample in range(samples):
         rng = Random(random_states.getrandbits(64))
         with view.trial():
             remaining = 3
-            outcome = _flip_outcome(view, target, round_number, remaining)
+            outcome = _flip_outcome(
+                view, target, round_number, remaining, evaluate, give_second_chance
+            )
             while outcome is None:
                 view.draw(rng)
                 remaining -= 1
-                outcome = _flip_outcome(view, target, round_number, remaining)
-        for seat, score in enumerate(outcome):
-            totals[seat] += score
-    return tuple(total / _FLIP_SAMPLES for total in totals)
+                outcome = _flip_outcome(
+                    view, target, round_number, remaining, evaluate, give_second_chance
+                )
+        if sample == 0:
+            totals = [0.0] * len(outcome)
+        for index, score in enumerate(outcome):
+            totals[index] += score
+    return tuple(total / samples for total in totals)
 
 
 def _live_scores(view: GameView) -> tuple[float, ...]:

@@ -353,7 +353,7 @@ def test_decision_bot_bounds_and_repeats_flip_three_sampling(
     monkeypatch.setattr(GameView, 'draw', track_sample)
 
     assert DecisionBot().choose(view) == Target(1)
-    assert 0 < exact_draws <= 2 * 64
+    assert exact_draws == 0
     assert len(sampled) == 2 * 64 * 3  # All draws are safe for both targets.
     assert view.mark() == before
     first = sampled.copy()
@@ -361,6 +361,18 @@ def test_decision_bot_bounds_and_repeats_flip_three_sampling(
     assert DecisionBot().choose(view) == Target(1)
     assert sampled == first
     assert view.mark() == before
+
+    # When fewer than 3 cards remain before a reshuffle, exact search still
+    # runs and stops cleanly once the 64-draw budget is reached.
+    reshuffle_view = flip_three_for_seat_one(number(1))
+    reshuffle_view.state.extend(
+        reshuffle_view.state.discard,
+        [number(i) for i in (2, 3, 5, 6, 8, 9, 10, 11, 12)],
+    )
+    sampled.clear()
+    assert DecisionBot().choose(reshuffle_view) == Target(1)
+    assert 0 < exact_draws <= 2 * 64
+    assert sampled
 
 
 def test_decision_bot_flips_for_the_highest_scoring_opponent_when_everyone_would_bust() -> (

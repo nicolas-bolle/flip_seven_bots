@@ -71,10 +71,17 @@ _PICK_CARD = frozenset((CardType.SWAP, CardType.STEAL, CardType.DISCARD))
 
 
 def _score_base(cards: Iterable[Card]) -> int:
-    cards = tuple(cards)
-    number_total = sum(card.value for card in cards if card.kind is CardType.NUMBER)
-    multiplier = 2 if any(card.kind is CardType.MULTIPLY for card in cards) else 1
-    modifiers = sum(card.value for card in cards if card.kind is CardType.ADD)
+    number_total = 0
+    multiplier = 1
+    modifiers = 0
+    for card in cards:
+        kind = card.kind
+        if kind is CardType.NUMBER:
+            number_total += card.value
+        elif kind is CardType.ADD:
+            modifiers += card.value
+        elif kind is CardType.MULTIPLY:
+            multiplier = 2
     return number_total * multiplier + modifiers
 
 

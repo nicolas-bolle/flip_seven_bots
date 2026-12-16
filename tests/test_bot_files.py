@@ -12,6 +12,7 @@ from flip_seven_bots.bots import (
     DecisionBot,
     EVWithBonus,
     ExpectedValueBot,
+    NileBot,
     RandomBot,
     ThresholdBot,
     available,
@@ -318,6 +319,7 @@ def test_presets_are_listed_in_order_and_match_the_bundled_files() -> None:
         'expected': 'Expected value',
         'ev-bonus': 'EV With Bonus',
         'decision': 'Decision',
+        'nile': 'Nile',
     }
 
 
@@ -395,6 +397,7 @@ def test_tournament_from_bot_files_matches_one_from_instances() -> None:
             # Read the tunable values from the file rather than repeating them.
             'ev-bonus': EVWithBonus(**preset_params('ev-bonus')),
             'decision': DecisionBot(**preset_params('decision')),
+            'nile': NileBot(**preset_params('nile')),
         }
     )
     pd.testing.assert_frame_equal(from_files, from_instances)
