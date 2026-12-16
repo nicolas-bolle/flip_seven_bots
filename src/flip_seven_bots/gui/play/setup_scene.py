@@ -146,6 +146,12 @@ class SetupScene:
                 break
 
     def _start(self) -> None:
+        if not MIN_PLAYERS_PER_GAME <= len(self.players) <= MAX_PLAYERS_PER_GAME:
+            self.error = (
+                f'a game needs between {MIN_PLAYERS_PER_GAME} and '
+                f'{MAX_PLAYERS_PER_GAME} players'
+            )
+            return
         seats = []
         try:
             for player in self.players:

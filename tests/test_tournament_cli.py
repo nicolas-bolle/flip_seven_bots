@@ -7,7 +7,11 @@ import pandas as pd
 import pytest
 
 from flip_seven_bots.bots import BotSpec, RandomBot, ThresholdBot, resolve
-from flip_seven_bots.game import VengeanceRules
+from flip_seven_bots.game import (
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
+    VengeanceRules,
+)
 from flip_seven_bots.tournament import TournamentResult, play_tournament, run_tournament
 from flip_seven_bots.tournament.cli import (
     parse_launch,
@@ -238,6 +242,23 @@ def test_trace_reports_seeded_bot_decisions(capsys: pytest.CaptureFixture[str]) 
     main(args)
     assert capsys.readouterr().out == first
     assert 'seat 0:' in first and 'Winners:' in first
+
+
+@pytest.mark.parametrize(
+    'count', [MIN_PLAYERS_PER_GAME - 1, MAX_PLAYERS_PER_GAME + 1], ids=['few', 'many']
+)
+def test_trace_rejects_out_of_range_bot_counts(
+    count: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flip_seven_bots.cli import main
+
+    with pytest.raises(SystemExit) as result:
+        main(['trace', *(['--bot', 'random'] * count)])
+    assert result.value.code == 2
+    assert (
+        f'between {MIN_PLAYERS_PER_GAME} and {MAX_PLAYERS_PER_GAME} bots'
+        in capsys.readouterr().err
+    )
 
 
 @pytest.mark.parametrize(

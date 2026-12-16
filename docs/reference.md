@@ -183,7 +183,7 @@ uv run flip7 play --brutal --random-state 7
 | `--bug-dir PATH` | Folder for bug and crash reports (default `bug_reports`) |
 | `--setup`, `--no-setup` | Show or skip the setup screen explicitly |
 
-Seats are filled in the order given, up to ten players. With only a mode flag,
+Seats are filled in the order given, from 2 to 10 players. With only a mode flag,
 the default players are used.
 
 ### From Python

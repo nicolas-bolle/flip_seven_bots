@@ -108,3 +108,16 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
     click(scene, START_BUTTON)
     assert scene.result is None
     assert scene.error == f'{path}: missing parameters: threshold'
+
+
+@pytest.mark.parametrize(
+    'count', [MIN_PLAYERS_PER_GAME - 1, MAX_PLAYERS_PER_GAME + 1], ids=['few', 'many']
+)
+def test_setup_rejects_out_of_range_initial_seat_counts(count: int) -> None:
+    scene = SetupScene([bot_seat('random') for _ in range(count)])
+    click(scene, START_BUTTON)
+    assert scene.result is None
+    assert (
+        scene.error
+        == f'a game needs between {MIN_PLAYERS_PER_GAME} and {MAX_PLAYERS_PER_GAME} players'
+    )
