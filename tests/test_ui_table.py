@@ -130,9 +130,10 @@ def test_bots_play_a_table_without_humans() -> None:
     assert table.human_to_act is None
 
 
-def test_table_needs_a_seat() -> None:
-    with pytest.raises(ValueError, match='at least one seat'):
-        Table([])
+@pytest.mark.parametrize('seats', [[], [Seat('You')]], ids=['empty', 'one-seat'])
+def test_table_needs_at_least_two_seats(seats: list[Seat]) -> None:
+    with pytest.raises(ValueError, match='at least 2 seats'):
+        Table(seats)
 
 
 def test_seed_makes_games_repeatable() -> None:

@@ -6,6 +6,7 @@ import pygame
 
 from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.bots.library import number_duplicates, resolve
+from flip_seven_bots.game import MIN_PLAYERS
 from flip_seven_bots.tournament.config import TournamentOptions
 
 from ..common.bot_choices import bot_choices, bot_label, next_choice
@@ -179,8 +180,10 @@ class TournamentSetupScene:
         if games < 1:
             raise ValueError('play at least one game')
         table = int(self.numbers['table']) if self.numbers['table'] else None
-        if table is not None and not 2 <= table <= len(bots):
-            raise ValueError(f'players per game must be between 2 and {len(bots)}')
+        if table is not None and not MIN_PLAYERS <= table <= len(bots):
+            raise ValueError(
+                f'players per game must be between {MIN_PLAYERS} and {len(bots)}'
+            )
         jobs_text = self.numbers['jobs']
         jobs = int(jobs_text) if jobs_text not in ('', '-') else 0
         if jobs != -1 and jobs < 1:

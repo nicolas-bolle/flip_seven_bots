@@ -61,7 +61,7 @@ def test_simulation_rejects_illegal_bot_move() -> None:
             return Target(99)
 
     with pytest.raises(ValueError, match='illegal move'):
-        play_game([IllegalBot()], random_state=42)
+        play_game([IllegalBot(), IllegalBot()], random_state=42)
 
 
 def test_simulation_stops_endless_game() -> None:

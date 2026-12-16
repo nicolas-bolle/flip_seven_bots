@@ -290,9 +290,9 @@ def test_unified_play_dispatches_to_game_window(
 
     calls: list[Options] = []
     monkeypatch.setattr(app, 'main', calls.append)
-    main(['play', '--bot', 'random'])
+    main(['play', '--bot', 'random', '--bot', 'threshold-20'])
     [options] = calls
-    assert [seat.name for seat in options.seats] == ['Random']
+    assert [seat.name for seat in options.seats] == ['Random', 'Threshold 20']
     assert not options.show_setup
 
 

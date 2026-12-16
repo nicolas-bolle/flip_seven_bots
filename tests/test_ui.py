@@ -381,7 +381,7 @@ def test_humans_take_turns_and_are_named_in_the_prompt(
     assert play_buttons(scene) == []
 
 
-@pytest.mark.parametrize('player_count', range(1, 11))
+@pytest.mark.parametrize('player_count', range(2, 11))
 def test_target_boards_fit_on_screen_for_any_player_count(player_count: int) -> None:
     scene, table = make_scene(
         numbers(*range(1, player_count + 1)) + [FREEZE], player_count
@@ -400,7 +400,7 @@ def test_target_boards_fit_on_screen_for_any_player_count(player_count: int) -> 
 
 
 def test_boards_fill_columns_top_to_bottom_without_overlapping() -> None:
-    for count in range(1, 11):
+    for count in range(2, 11):
         boards = _player_rects(count)
         assert all(PLAYER_AREA.contains(board) for board in boards)
         assert not any(
@@ -514,10 +514,13 @@ def test_live_score_uses_round_scoring_and_total_score(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     scene, table = make_scene(
-        numbers(5) + [Card(CardType.ADD, 4), Card(CardType.MULTIPLY, 2)] + numbers(9),
-        player_count=1,
+        numbers(5, 1)
+        + [Card(CardType.ADD, 4), Card(CardType.MULTIPLY, 2)]
+        + numbers(8, 9),
+        player_count=2,
     )
     press(scene, pygame.K_h)
+    scene.update(scene._now)  # Bot 1 stays.
     press(scene, pygame.K_h)
     texts: list[str] = []
     monkeypatch.setattr(
@@ -611,7 +614,7 @@ def test_large_hands_overlap_in_order_with_corners_visible() -> None:
 def test_animation_lands_at_new_cards_sorted_position(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    scene, table = make_scene(numbers(9, 1), player_count=1)
+    scene, table = make_scene(numbers(9, 2, 1), player_count=2)
     scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
     scene.update(scene._now)
     scene.update(scene._now + CARD_ANIMATION_MS - 1)
@@ -629,7 +632,7 @@ def test_animation_lands_at_new_cards_sorted_position(
     scene._draw_player(
         pygame.Surface((1280, 900)),
         table.view.players[0],
-        _player_rects(1)[0],
+        _player_rects(2)[0],
         table.view,
     )
     one = next(rect for card, rect in drawn if card.value == 1)
@@ -708,16 +711,17 @@ def test_flip_three_animates_each_draw_in_order() -> None:
 
 def test_bot_delay_starts_after_deal_animation() -> None:
     table = Table(
-        [Seat('Bot', StayBot())],
-        new_game=lambda count, _seed: Game(count, deck=Deck.stacked(numbers(3, 4))),
+        [Seat('Bot 1', StayBot()), Seat('Bot 2', StayBot())],
+        new_game=lambda count, _seed: Game(count, deck=Deck.stacked(numbers(3, 4, 5))),
     )
     scene = GameScene(table)
+    deal_end = 2 * CARD_ANIMATION_MS
     scene.update(0)
-    scene.update(CARD_ANIMATION_MS)
-    scene.update(CARD_ANIMATION_MS)
-    scene.update(CARD_ANIMATION_MS + 999)
+    scene.update(deal_end)
+    scene.update(deal_end)
+    scene.update(deal_end + 999)
     assert table.moves == ()
-    scene.update(CARD_ANIMATION_MS + 1000)
+    scene.update(deal_end + 1000)
     assert len(table.moves) == 1
 
 
@@ -743,14 +747,16 @@ def test_animations_do_not_hide_an_existing_duplicate(
 def test_round_summary_waits_for_last_draw_then_next_deal_waits_for_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    scene, table = make_scene(numbers(0, 1, 2, 3, 4, 5, 6, 9), player_count=1)
-    for _ in range(5):
+    scene, table = make_scene(numbers(0, 8, 1, 2, 3, 4, 5, 6, 9, 10), player_count=2)
+    press(scene, pygame.K_h)
+    scene.update(scene._now)  # Bot 1 stays.
+    for _ in range(4):
         press(scene, pygame.K_h)
     scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
     assert table.round_summary is not None
     assert [
         (draw.event.round_number, draw.event.card.value) for draw in scene._draws
-    ] == [(1, 6), (2, 9)]
+    ] == [(1, 6), (2, 9), (2, 10)]
     assert play_buttons(scene) == []
     texts: list[str] = []
     monkeypatch.setattr(
@@ -768,19 +774,21 @@ def test_round_summary_waits_for_last_draw_then_next_deal_waits_for_summary(
     assert table.round_summary is None
     assert play_buttons(scene) == []
     finish_animations(scene)
+    scene.update(scene._now)  # Bot 1 acts first in round 2 and stays.
     assert play_buttons(scene)
 
 
 def test_bug_report_pauses_animation_without_skipping_it() -> None:
-    scene, _ = make_scene(numbers(3), player_count=1, animate_deal=True)
+    scene, _ = make_scene(numbers(3, 4), player_count=2, animate_deal=True)
+    remaining = 2 * CARD_ANIMATION_MS - 200
     scene.update(0)
     scene.update(200)
     scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F1))
     scene.update(5_000)
     scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
-    scene.update(5_399)
+    scene.update(5_000 + remaining - 1)
     assert play_buttons(scene) == []
-    scene.update(5_400)
+    scene.update(5_000 + remaining)
     assert play_buttons(scene)
 
 

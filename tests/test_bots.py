@@ -70,9 +70,9 @@ def number(value: int) -> Card:
 
 
 def holding_twelve() -> GameView:
-    game = Game(1, deck=Deck.stacked([number(12), number(1)]))
-    assert game.decision == HitOrStay(0, True)
-    return game.view(0)
+    game = Game(2, deck=Deck.stacked([number(12), number(1), number(2)]))
+    assert game.decision == HitOrStay(1, True)
+    return game.view(1)
 
 
 def flip_three_for_seat_one(*rest: Card) -> GameView:
@@ -103,10 +103,12 @@ def test_threshold_bot_hits_below_threshold_and_stays_at_threshold() -> None:
 
 def test_threshold_bot_hits_when_it_cannot_stay() -> None:
     game = Game(
-        1, deck=Deck.stacked([Card(CardType.ZERO), number(1)]), rules=VengeanceRules()
+        2,
+        deck=Deck.stacked([Card(CardType.ZERO), number(1), number(2)]),
+        rules=VengeanceRules(),
     )
-    assert game.decision == HitOrStay(0, False)
-    assert ThresholdBot(threshold=0).choose(game.view(0)) == Hit()
+    assert game.decision == HitOrStay(1, False)
+    assert ThresholdBot(threshold=0).choose(game.view(1)) == Hit()
 
 
 def test_threshold_bot_prefers_an_opponent() -> None:
@@ -205,9 +207,11 @@ def test_rollouts_target_an_opponent_who_would_bust() -> None:
 
 def test_rollouts_evaluate_hit_or_stay_decisions() -> None:
     # Every unseen card duplicates the 7 already held, so hitting always busts.
-    game = Game(1, deck=Deck.stacked([number(7)] * 5))
-    assert game.decision == HitOrStay(0, True)
-    view = game.view(0)
+    game = Game(
+        2, deck=Deck.stacked([number(7), number(1), number(7), number(7), number(7)])
+    )
+    assert game.decision == HitOrStay(1, True)
+    view = game.view(1)
     assert (
         rollouts.best_move(view, ThresholdBot(threshold=0), samples=3, rng=Random(0))
         == Stay()
@@ -239,8 +243,10 @@ def test_expected_value_bot_compares_hit_average_with_current_score(
     unseen: tuple[int, ...], expected: float, move: Move
 ) -> None:
     # Holding a 5: drawing the other 5 busts (0), while a 3 makes 8.
-    game = Game(1, deck=Deck.stacked([number(5)] + [number(v) for v in unseen]))
-    view = game.view(0)
+    game = Game(
+        2, deck=Deck.stacked([number(5), number(1), *(number(v) for v in unseen)])
+    )
+    view = game.view(1)
     decision = view.decision
     assert isinstance(decision, HitOrStay)
 
@@ -277,7 +283,8 @@ def test_decision_bot_weights_live_lag_and_lead_by_the_odds(
 
 
 def test_hit_outlook_counts_busts_that_end_the_round() -> None:
-    game = Game(1, deck=Deck.stacked([number(5), number(5), number(3)]))
+    game = Game(2, deck=Deck.stacked([number(1), number(5), number(5), number(3)]))
+    game.apply(Stay())
     view = game.view(0)
     decision = view.decision
     assert isinstance(decision, HitOrStay)
@@ -402,8 +409,8 @@ def test_ev_with_bonus_adds_the_bonus_for_the_resulting_card_count_unless_bustin
 ) -> None:
     # Holding a 5: drawing the other 5 busts (0, no bonus), while a 3 makes 8
     # with two number cards.
-    game = Game(1, deck=Deck.stacked([number(5), number(5), number(3)]))
-    view = game.view(0)
+    game = Game(2, deck=Deck.stacked([number(5), number(1), number(5), number(3)]))
+    view = game.view(1)
     decision = view.decision
     assert isinstance(decision, HitOrStay)
 

@@ -62,6 +62,7 @@ def test_duplicate_names_are_numbered() -> None:
         ['--bot', 'threshold:30'],
         ['--bot', 'missing.toml'],
         ['--human', ' '],
+        ['--bot', 'random'],
         ['--bot', 'random'] * (MAX_PLAYERS + 1),
     ],
     ids=[
@@ -69,6 +70,7 @@ def test_duplicate_names_are_numbered() -> None:
         'old-spec',
         'missing-file',
         'blank-name',
+        'too-few',
         'too-many',
     ],
 )
@@ -86,7 +88,15 @@ def test_seed_and_bug_folder_can_be_set() -> None:
 
 def test_setup_flags_override_the_options_given_default() -> None:
     options = parse_options(
-        ['--setup', '--bot', 'rival=threshold-20', '--random-state', '7']
+        [
+            '--setup',
+            '--bot',
+            'rival=threshold-20',
+            '--bot',
+            'random',
+            '--random-state',
+            '7',
+        ]
     )
     assert options.show_setup
     assert options.seats[0].name == 'rival'

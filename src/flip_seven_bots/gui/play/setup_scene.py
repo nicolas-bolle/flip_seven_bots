@@ -10,6 +10,7 @@ from ..common.theme import ACCENT, BACKGROUND, MUTED, TEXT
 from ..common.widgets import draw_button, draw_field, draw_text
 from .options import (
     MAX_PLAYERS,
+    MIN_PLAYERS,
     _human_seat,
     _number_duplicates,
     bot_seat,
@@ -134,7 +135,7 @@ class SetupScene:
                     self._focus = index
                 elif bot.collidepoint(pos):
                     player.bot = next_choice(self._choices, player.bot)
-                elif remove.collidepoint(pos) and len(self.players) > 1:
+                elif remove.collidepoint(pos) and len(self.players) > MIN_PLAYERS:
                     self.players.pop(index)
                 else:
                     continue
@@ -184,7 +185,9 @@ class SetupScene:
             self._field(screen, name, player.name, self._focus == index)
             label = 'Human' if player.bot is None else bot_label(player.bot)
             self._button(screen, bot, label)
-            self._button(screen, remove, 'Remove', disabled=len(self.players) == 1)
+            self._button(
+                screen, remove, 'Remove', disabled=len(self.players) <= MIN_PLAYERS
+            )
         self._button(
             screen, ADD_BUTTON, 'Add player', disabled=len(self.players) >= MAX_PLAYERS
         )

@@ -17,7 +17,7 @@ import plotly.graph_objects as go
 from tqdm.auto import tqdm
 
 from flip_seven_bots.bots.base import Bot, fresh
-from flip_seven_bots.game import MAX_PLAYERS, Rules
+from flip_seven_bots.game import MAX_PLAYERS, MIN_PLAYERS, Rules
 from flip_seven_bots.simulation import play_game
 
 from . import plots
@@ -227,9 +227,9 @@ def play_tournament(
     table_size = largest if players_per_game is None else players_per_game
     if games < 1:
         raise ValueError('games must be at least one')
-    if not 2 <= table_size <= largest:
+    if not MIN_PLAYERS <= table_size <= largest:
         raise ValueError(
-            'players_per_game must be between two and the number of bots, '
+            f'players_per_game must be between {MIN_PLAYERS} and the number of bots, '
             f'up to {MAX_PLAYERS}'
         )
     if k_half_life is not None and k_half_life <= 0:

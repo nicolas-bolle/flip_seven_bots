@@ -5,7 +5,7 @@ import pygame
 import pytest
 
 from flip_seven_bots.bots import BotSpec, ExpectedValueBot, ThresholdBot, available
-from flip_seven_bots.gui.play.options import MAX_PLAYERS, bot_seat
+from flip_seven_bots.gui.play.options import MAX_PLAYERS, MIN_PLAYERS, bot_seat
 from flip_seven_bots.gui.play.setup_scene import (
     ADD_BUTTON,
     BRUTAL_BUTTON,
@@ -81,6 +81,9 @@ def test_setup_validates_names_and_player_limit() -> None:
     click(scene, START_BUTTON)
     assert scene.result is None and scene.error
     replace_field(scene, _row_rects(0)[0], 'You')
+    for _ in range(len(scene.players)):
+        click(scene, _row_rects(0)[2])
+    assert len(scene.players) == MIN_PLAYERS
     for _ in range(MAX_PLAYERS):
         click(scene, ADD_BUTTON)
     assert len(scene.players) == MAX_PLAYERS
@@ -91,7 +94,7 @@ def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(
 ) -> None:
     path = str(tmp_path / 'mine.toml')
     BotSpec.from_bot(ThresholdBot(threshold=27), name='Threshold 27').dump(path)
-    scene = SetupScene([bot_seat(f'Mine={path}')])
+    scene = SetupScene([bot_seat(f'Mine={path}'), bot_seat('random')])
     bot = _row_rects(0)[1]
     for _ in range(len(available()) + 2):  # Human, available bots, then the file.
         click(scene, bot)

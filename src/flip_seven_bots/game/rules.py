@@ -42,6 +42,9 @@ from .state import (
 TARGET_SCORE = 200
 FLIP_SEVEN_BONUS = 15
 
+MIN_PLAYERS = 2
+"""Fewest seats a game allows."""
+
 MAX_PLAYERS = 10
 """Most seats a game allows, so the draw and discard piles can never both run out.
 
@@ -131,8 +134,10 @@ class Rules:
 
         ``draw_pile`` defaults to ``build_deck()``.
         """
-        if not 1 <= player_count <= MAX_PLAYERS:
-            raise ValueError(f'player_count must be between 1 and {MAX_PLAYERS}')
+        if not MIN_PLAYERS <= player_count <= MAX_PLAYERS:
+            raise ValueError(
+                f'player_count must be between {MIN_PLAYERS} and {MAX_PLAYERS}'
+            )
         if not 0 <= dealer < player_count:
             raise ValueError('dealer must be a valid player index')
         state = GameState(
@@ -595,7 +600,7 @@ class VengeanceRules(Rules):
         )
 
     def _flip_seven_decision(self, state: GameState, seat: int) -> Decision | None:
-        if not self.brutal or len(state.players) < 2:
+        if not self.brutal:
             return None
         return FlipSevenBonus(
             seat, tuple(other for other in range(len(state.players)) if other != seat)
