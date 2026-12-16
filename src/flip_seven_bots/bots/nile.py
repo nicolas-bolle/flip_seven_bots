@@ -63,7 +63,7 @@ _MAX_TRAINING_DECISIONS = 100_000
 _IMMEDIATE_TARGET_CARDS = frozenset((CardType.FREEZE, CardType.SECOND_CHANCE))
 
 
-class ReinforcementBot(Bot):
+class NileBot(Bot):
     """Pick the move whose resulting state has the best learned win probability.
 
     Each table size has its own ``NUM_FEATURES`` weights for a logistic model of
@@ -130,7 +130,7 @@ class ReinforcementBot(Bot):
         self._by_size = by_size
 
     @classmethod
-    def from_weights(cls, by_size: Sequence[Sequence[float]]) -> ReinforcementBot:
+    def from_weights(cls, by_size: Sequence[Sequence[float]]) -> NileBot:
         """Build a bot from one weight vector per table size, from 2 players up."""
         count = MAX_PLAYERS_PER_GAME - MIN_PLAYERS_PER_GAME + 1
         if len(by_size) != count:
@@ -149,7 +149,7 @@ class ReinforcementBot(Bot):
         )
 
     @classmethod
-    def zero(cls) -> ReinforcementBot:
+    def zero(cls) -> NileBot:
         """An untrained bot whose model gives every unfinished state a value of 0.5."""
         zeros = (0.0,) * NUM_FEATURES
         return cls.from_weights(
@@ -597,7 +597,7 @@ class GameTask:
 
 def explore(
     view: GameView,
-    bot: ReinforcementBot,
+    bot: NileBot,
     tau: float,
     rng: Random,
     *,
@@ -628,7 +628,7 @@ def play_training_game(
     flip_samples: int = _EXPLORE_FLIP_SAMPLES,
     rules: Rules | None = None,
 ) -> Episode:
-    """Play a game, exploring at ``learners`` seats, which must hold ``ReinforcementBot``.
+    """Play a game, exploring at ``learners`` seats, which must hold ``NileBot``.
 
     States are recorded for every learner after each change that leaves the
     game waiting at a decision, and after each change that ends a round
@@ -678,7 +678,7 @@ def play_training_game(
         mark = state.mark()
         bot = bots[seat]
         if seat in states:
-            assert isinstance(bot, ReinforcementBot)
+            assert isinstance(bot, NileBot)
             move = explore(view, bot, tau, rng, flip_samples=flip_samples)
         else:
             move = bot.choose(view)

@@ -7,8 +7,8 @@ from types import ModuleType
 
 import pytest
 
-from flip_seven_bots.bots import BotSpec, ReinforcementBot, resolve
-from flip_seven_bots.bots.reinforcement import NUM_FEATURES
+from flip_seven_bots.bots import BotSpec, NileBot, resolve
+from flip_seven_bots.bots.nile import NUM_FEATURES
 from flip_seven_bots.game import Game, Hit, Rules, Stay
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -18,9 +18,9 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 def training(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     pytest.importorskip('torch')
     monkeypatch.syspath_prepend(str(REPOSITORY))
-    from bots.training import reinforcement
+    from bots.training import nile
 
-    return reinforcement
+    return nile
 
 
 def small_options(training: ModuleType, tmp_path: Path, **changes: object):
@@ -69,7 +69,7 @@ def test_target_model_moves_toward_the_model(training: ModuleType) -> None:
 def test_exploration_follows_the_values_as_the_temperature_falls(
     training: ModuleType,
 ) -> None:
-    bot = ReinforcementBot.from_weights([(0.0, 5.0) + (0.0,) * (NUM_FEATURES - 2)] * 9)
+    bot = NileBot.from_weights([(0.0, 5.0) + (0.0,) * (NUM_FEATURES - 2)] * 9)
     game = Game(3, random_state=1)
     game.apply(Hit())
     view = game.view(game.current_player or 0)
@@ -84,9 +84,9 @@ def test_training_games_record_decision_and_round_boundary_states(
     training: ModuleType,
 ) -> None:
     bots = [
-        ReinforcementBot.zero(),
+        NileBot.zero(),
         resolve('threshold-20')(1),
-        ReinforcementBot.zero(),
+        NileBot.zero(),
     ]
     rules = Rules(target_score=60)
     episode = training.play_training_game(
@@ -102,9 +102,9 @@ def test_training_games_record_decision_and_round_boundary_states(
         assert any(not any(f[5:]) for f in states)
     again = training.play_training_game(
         [
-            ReinforcementBot.zero(),
+            NileBot.zero(),
             resolve('threshold-20')(1),
-            ReinforcementBot.zero(),
+            NileBot.zero(),
         ],
         [0, 2],
         tau=0.05,
@@ -258,7 +258,7 @@ def test_warm_start_seeds_from_the_chosen_size_and_output_keeps_other_sizes(
     untouched = (0.5,) * NUM_FEATURES
     by_size = [untouched] * 9
     by_size[1] = seed
-    BotSpec.from_bot(ReinforcementBot.from_weights(by_size), name='Mine').dump(bot_file)
+    BotSpec.from_bot(NileBot.from_weights(by_size), name='Mine').dump(bot_file)
     options = small_options(
         training, tmp_path, init=bot_file, init_players=3, output=bot_file
     )
@@ -287,7 +287,7 @@ def test_planned_games_use_the_truncated_league_or_snapshots(
     options = small_options(training, tmp_path, players=5)
     league = [resolve(name) for name in training.LEAGUE[:4]]
     league_names = Counter(spec.name for spec in league)
-    zeros = ReinforcementBot.zero()
+    zeros = NileBot.zero()
     learner = BotSpec.from_bot(zeros, name='Learner')
     snapshot = BotSpec.from_bot(zeros, name='Snapshot')
     rng = Random(0)

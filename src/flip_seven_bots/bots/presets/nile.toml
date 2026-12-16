@@ -1,5 +1,5 @@
-kind = "reinforcement"
-name = "Reinforcement"
+kind = "nile"
+name = "Nile"
 
 [params]
 weights_2 = [

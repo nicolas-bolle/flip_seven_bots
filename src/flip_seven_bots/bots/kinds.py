@@ -7,7 +7,7 @@ import numpy as np
 
 from .base import Bot, parameter_names
 from .decision import DecisionBot
-from .reinforcement import ReinforcementBot
+from .nile import NileBot
 from .simple import EVWithBonus, ExpectedValueBot, RandomBot, ThresholdBot
 
 SCALAR_TYPES = (int, float, bool, str)
@@ -100,4 +100,4 @@ register('threshold', ThresholdBot)
 register('expected', ExpectedValueBot)
 register('ev-bonus', EVWithBonus)
 register('decision', DecisionBot)
-register('reinforcement', ReinforcementBot)
+register('nile', NileBot)

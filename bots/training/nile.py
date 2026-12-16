@@ -1,4 +1,4 @@
-"""Train one table size of ReinforcementBot by TD(lambda) from self-play and league games.
+"""Train one table size of NileBot by TD(lambda) from self-play and league games.
 
 Each run trains the weights for a single player count. Run it once per table
 size, optionally warm-starting from another size's trained weights.
@@ -25,8 +25,8 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from flip_seven_bots.bots import BotSpec, ReinforcementBot, resolve
-from flip_seven_bots.bots.reinforcement import (
+from flip_seven_bots.bots import BotSpec, NileBot, resolve
+from flip_seven_bots.bots.nile import (
     FEATURE_NAMES,
     NUM_FEATURES,
     Episode,
@@ -77,7 +77,7 @@ LEAGUE = (
 _LEAGUE_FRACTION = 0.3
 """Share of training games mixing learners with league bots; the rest are self-play."""
 
-_CANDIDATE = 'Reinforcement'
+_CANDIDATE = 'Nile'
 _SIGNIFICANT_DIGITS = 6
 _PROTOCOL_VERSION = 4
 _INIT_SCALE = 0.01
@@ -166,7 +166,7 @@ class TrainingOptions:
     def effective_checkpoint(self) -> Path:
         if self.checkpoint is not None:
             return self.checkpoint
-        return Path('scratch') / f'reinforcement-{self.players}p.pt'
+        return Path('scratch') / f'nile-{self.players}p.pt'
 
     @property
     def effective_td_lambda(self) -> float:
@@ -301,7 +301,7 @@ def _params(players: int, weights: Sequence[float]) -> Weights:
 
 
 def _bot_spec(players: int, weights: Sequence[float]) -> BotSpec:
-    return BotSpec(_CANDIDATE, ReinforcementBot, dict(_params(players, weights)))
+    return BotSpec(_CANDIDATE, NileBot, dict(_params(players, weights)))
 
 
 def _load_bot_file(path: Path) -> BotSpec:
@@ -309,8 +309,8 @@ def _load_bot_file(path: Path) -> BotSpec:
         spec = BotSpec.load(path)
     except ValueError as error:
         raise TrainingConfigurationError(str(error)) from error
-    if spec.bot_type is not ReinforcementBot:
-        raise TrainingConfigurationError(f'{path}: not a reinforcement bot file')
+    if spec.bot_type is not NileBot:
+        raise TrainingConfigurationError(f'{path}: not a NileBot file')
     return spec
 
 
@@ -334,7 +334,7 @@ def write_output(path: Path, players: int, weights: Sequence[float]) -> None:
     else:
         name, params = _CANDIDATE, dict[str, object](_params(players, weights))
     params[f'weights_{players}'] = tuple(float(w) for w in weights)
-    BotSpec(name, ReinforcementBot, params).dump(path)
+    BotSpec(name, NileBot, params).dump(path)
 
 
 def _tau(options: TrainingOptions, update: int) -> float:
@@ -672,7 +672,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         '--checkpoint',
         type=Path,
-        help='checkpoint file (default scratch/reinforcement-<players>p.pt)',
+        help='checkpoint file (default scratch/nile-<players>p.pt)',
     )
     parser.add_argument(
         '--output',

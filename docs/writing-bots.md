@@ -214,9 +214,11 @@ repository root can use `from bots.training.decision import TrainingOptions, tra
 `(losing_aggression, winning_conservativeness)` tuple without parsing CLI
 arguments; `TrainingOptions` fields match the command-line options.
 
-## Train ReinforcementBot
+## Train NileBot
 
-Each run trains the weights for one table size (`--players`, default 2) and
+`NileBot` is a reinforcement learning bot, named for the Nile monitor under the
+monitor lizard [naming scheme](reference.md#included-bots) for model bots. Each
+run trains the weights for one table size (`--players`, default 2) and
 replaces only that size's `weights_N` in the `--output` bot file, creating the
 file with zero weights for the other sizes if it is missing. Train each size
 separately, optionally warm-starting from a size already trained with
@@ -224,17 +226,17 @@ separately, optionally warm-starting from a size already trained with
 same as `--output`). From the repository root:
 
 ```shell
-preset=src/flip_seven_bots/bots/presets/reinforcement.toml
-uv run --group training python bots/training/reinforcement.py \
+preset=src/flip_seven_bots/bots/presets/nile.toml
+uv run --group training python bots/training/nile.py \
   --players 2 --output $preset
 for n in 3 4 5 6 7 8 9 10; do
-  uv run --group training python bots/training/reinforcement.py \
+  uv run --group training python bots/training/nile.py \
     --players $n --init $preset --init-players $((n - 1)) --output $preset
 done
 ```
 
 The trainer uses PyTorch from the optional `training` group (CPU wheel on
-Linux) to learn the win-probability model behind `ReinforcementBot` via
+Linux) to learn the win-probability model behind `NileBot` via
 `TD(lambda)` value learning. Each update plays `--games-per-update` base-game
 matches at the chosen table size in parallel across `--jobs` `torch`-free
 worker processes (default `-1`: all CPUs, producing bit-identical results to
@@ -267,7 +269,7 @@ round records about four states per player, the default depends on table size
 logistic weight vector, rounded to six significant digits on output.
 
 Checkpoints are written atomically to `--checkpoint` (default
-`scratch/reinforcement-<players>p.pt`, git-ignored) every `--checkpoint-every` updates
+`scratch/nile-<players>p.pt`, git-ignored) every `--checkpoint-every` updates
 and at completion. Rerun with the same checkpoint and a larger `--updates` to
 continue; `--anneal-updates` keeps the exploration schedule fixed across
 resumptions, and changing protocol settings (including the table size and
@@ -279,14 +281,14 @@ example with `flip7 tournament` against the opponents you care about.
 For a quick end-to-end smoke check:
 
 ```shell
-uv run --group training python bots/training/reinforcement.py \
+uv run --group training python bots/training/nile.py \
   --players 3 --updates 2 --anneal-updates 4 --games-per-update 4 \
-  --checkpoint scratch/reinforcement-smoke.pt \
-  --output scratch/reinforcement-smoke.toml --jobs 1 --quiet
+  --checkpoint scratch/nile-smoke.pt \
+  --output scratch/nile-smoke.toml --jobs 1 --quiet
 ```
 
 From Python (running from the repository root),
-`from bots.training.reinforcement import TrainingOptions, train` returns the
+`from bots.training.nile import TrainingOptions, train` returns the
 trained weight tuple for `TrainingOptions.players` directly.
 
 ## Debug a game

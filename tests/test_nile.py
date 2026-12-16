@@ -4,8 +4,8 @@ from random import Random
 
 import pytest
 
-from flip_seven_bots.bots import BotSpec, DecisionBot, ReinforcementBot, resolve
-from flip_seven_bots.bots.reinforcement import (
+from flip_seven_bots.bots import BotSpec, DecisionBot, NileBot, resolve
+from flip_seven_bots.bots.nile import (
     FEATURE_NAMES,
     NUM_FEATURES,
     GameTask,
@@ -50,12 +50,12 @@ def number(value: int) -> Card:
     return Card(CardType.NUMBER, value)
 
 
-def bot_with(**weights: float) -> ReinforcementBot:
+def bot_with(**weights: float) -> NileBot:
     """A bot using the named features' weights at every table size."""
     unknown = weights.keys() - set(FEATURE_NAMES)
     assert not unknown
     vector = tuple(weights.get(name, 0.0) for name in FEATURE_NAMES)
-    return ReinforcementBot.from_weights([vector] * len(SIZES))
+    return NileBot.from_weights([vector] * len(SIZES))
 
 
 def feature(view: GameView, name: str, seat: int | None = None) -> float:
@@ -71,7 +71,7 @@ def set_totals(view: GameView, *totals: int) -> None:
 def test_weights_must_have_one_finite_number_per_feature() -> None:
     zeros = (0.0,) * NUM_FEATURES
     from_lists: dict[str, object] = {f'weights_{n}': list(zeros) for n in SIZES}
-    assert ReinforcementBot(**from_lists).weights_4 == zeros  # type: ignore[arg-type]
+    assert NileBot(**from_lists).weights_4 == zeros  # type: ignore[arg-type]
     for bad in (
         zeros[:-1],
         (*zeros, 0.0),
@@ -84,16 +84,16 @@ def test_weights_must_have_one_finite_number_per_feature() -> None:
         params: dict[str, object] = {f'weights_{n}': zeros for n in SIZES}
         params['weights_7'] = bad
         with pytest.raises(ValueError, match='weights_7'):
-            ReinforcementBot(**params)  # type: ignore[arg-type]
+            NileBot(**params)  # type: ignore[arg-type]
 
 
 def test_one_weight_vector_is_needed_per_table_size() -> None:
     with pytest.raises(ValueError, match='table sizes'):
-        ReinforcementBot.from_weights([(0.0,) * NUM_FEATURES] * 3)
+        NileBot.from_weights([(0.0,) * NUM_FEATURES] * 3)
 
 
 def test_weights_are_chosen_by_table_size() -> None:
-    bot = ReinforcementBot.from_weights(
+    bot = NileBot.from_weights(
         [(float(n),) + (0.0,) * (NUM_FEATURES - 1) for n in SIZES]
     )
     for n in SIZES:
@@ -105,19 +105,19 @@ def test_weights_are_chosen_by_table_size() -> None:
 
 def test_bot_spec_round_trip_uses_toml_only(tmp_path: Path) -> None:
     bot = bot_with(over_target_status=1.5)
-    spec = BotSpec.from_bot(bot, name='Test Reinforcement')
-    path = tmp_path / 'test-reinforcement.toml'
+    spec = BotSpec.from_bot(bot, name='Test Nile')
+    path = tmp_path / 'test-nile.toml'
     spec.dump(path)
     assert list(tmp_path.iterdir()) == [path]
-    assert 'kind = "reinforcement"' in path.read_text()
+    assert 'kind = "nile"' in path.read_text()
     loaded = resolve(str(path))
-    assert loaded.bot_type is ReinforcementBot
+    assert loaded.bot_type is NileBot
     assert loaded.params == spec.params
 
 
 def test_preset_loads() -> None:
-    spec = resolve('reinforcement')
-    assert spec.bot_type is ReinforcementBot
+    spec = resolve('nile')
+    assert spec.bot_type is NileBot
     assert set(spec.params) == {f'weights_{n}' for n in SIZES}
 
 
@@ -146,7 +146,7 @@ def test_finished_games_are_valued_exactly_whatever_the_weights(
 def test_untrained_bot_values_states_at_one_half_and_breaks_ties_to_stay() -> None:
     game = Game(2, deck=Deck.stacked([number(7), number(4), number(3)]))
     view = game.view(1)
-    bot = ReinforcementBot.zero()
+    bot = NileBot.zero()
     weights = bot.weights_for(2)
     assert evaluate_state(view, 1, weights) == 0.5
     decision = view.decision
@@ -308,7 +308,7 @@ def test_hit_counts_draw_copies_and_resolves_a_forced_self_freeze() -> None:
     set_totals(view, 199, 193)
     decision = view.decision
     assert isinstance(decision, HitOrStay)
-    values = hit_or_stay_values(view, decision, ReinforcementBot.zero().weights_for(2))
+    values = hit_or_stay_values(view, decision, NileBot.zero().weights_for(2))
     assert values == pytest.approx((1.0 / 3, 1.0))
 
 
@@ -494,7 +494,7 @@ def test_variant_moves_use_decision_bot_fallbacks(kind: CardType) -> None:
 
 
 def test_multi_seat_features_and_rollout_task_are_deterministic() -> None:
-    spec = resolve('reinforcement')
+    spec = resolve('nile')
     opponent = resolve('threshold-20')
     task = GameTask(
         factories=(spec, opponent, spec),
@@ -516,4 +516,4 @@ def test_multi_seat_features_and_rollout_task_are_deterministic() -> None:
 
     rng = Random(4)
     view = game.view(game.current_player or 0)
-    assert explore(view, ReinforcementBot.zero(), 0.05, rng) in game.legal_moves
+    assert explore(view, NileBot.zero(), 0.05, rng) in game.legal_moves
