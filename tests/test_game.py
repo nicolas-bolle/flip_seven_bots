@@ -3,7 +3,7 @@ from collections import Counter
 import pytest
 
 from flip_seven_bots.game import (
-    MAX_PLAYERS,
+    MAX_PLAYERS_PER_GAME,
     Card,
     CardDrawn,
     CardType,
@@ -225,16 +225,18 @@ def test_retained_action_cards_are_included_in_custom_round_scoring() -> None:
 
 
 def test_flip_seven_discards_unfinished_actions_even_at_game_end() -> None:
-    draws = [number(n) for n in (0, 1, 2, 3, 4)] + [FLIP_THREE, FREEZE]
-    draws += [number(n) for n in (5, 6)]
-    game = stacked_game(draws, player_count=1, rules=Rules(target_score=1))
-    for _ in range(5):
+    draws = [number(0), number(9), *(number(n) for n in (1, 2, 3, 4))]
+    draws += [FLIP_THREE, FREEZE, number(5), number(6)]
+    game = stacked_game(draws, rules=Rules(target_score=1))
+    game.apply(Hit())
+    game.apply(Stay())
+    for _ in range(4):
         game.apply(Hit())
-    game.apply(Target(0))
+    game.apply(Target(1))
 
     assert game.is_finished
     assert game.state.discard == [FLIP_THREE, FREEZE]
-    assert all(card.kind is CardType.NUMBER for card in game.players[0].cards)
+    assert all(card.kind is CardType.NUMBER for card in game.players[1].cards)
 
 
 def test_bust_cancels_deferred_actions() -> None:
@@ -287,28 +289,35 @@ def test_second_chance_saves_a_duplicate_number() -> None:
 
 
 def test_seven_numbers_end_round_and_award_bonus() -> None:
-    game = stacked_game([number(n) for n in (0, 1, 2, 3, 4, 5, 6, 9)], player_count=1)
-    for _ in range(6):
+    game = stacked_game(
+        [number(0), number(8), *(number(n) for n in (1, 2, 3, 4, 5, 6, 9, 10))]
+    )
+    game.apply(Hit())
+    game.apply(Stay())
+    for _ in range(5):
         game.apply(Hit())
 
     assert game.round_number == 2
     assert game.last_round is not None
-    assert game.last_round.scores == (36,)
-    assert game.last_round.flip_seven_player == 0
+    assert game.last_round.scores == (8, 36)
+    assert game.last_round.flip_seven_player == 1
 
 
 def test_seven_numbers_during_flip_three_end_round_immediately() -> None:
-    draws = [number(n) for n in (0, 1, 2, 3)] + [FLIP_THREE]
-    draws += [number(n) for n in (4, 5, 6, 9)]
-    game = stacked_game(draws, player_count=1)
-    for _ in range(4):
+    draws = [number(0), number(8), *(number(n) for n in (1, 2, 3)), FLIP_THREE]
+    draws += [number(n) for n in (4, 5, 6, 9, 10)]
+    game = stacked_game(draws)
+    game.apply(Hit())
+    game.apply(Stay())
+    for _ in range(3):
         game.apply(Hit())
-    game.apply(Target(0))
+    game.apply(Target(1))
 
     assert game.last_round is not None
-    assert game.last_round.flip_seven_player == 0
-    assert game.last_round.scores == (21 + 15,)
+    assert game.last_round.flip_seven_player == 1
+    assert game.last_round.scores == (8, 21 + 15)
     assert game.players[0].cards == [number(9)]
+    assert game.players[1].cards == [number(10)]
 
 
 def test_only_active_player_must_target_themselves() -> None:
@@ -340,10 +349,10 @@ def test_second_chance_must_be_given_to_an_eligible_player() -> None:
 
 
 def test_extra_second_chance_is_discarded_if_no_recipient() -> None:
-    game = stacked_game([CHANCE, CHANCE], player_count=1)
+    game = stacked_game([CHANCE, CHANCE, CHANCE])
 
     game.apply(Hit())
-    assert game.players[0].cards == [CHANCE]
+    assert game.players[1].cards == [CHANCE]
     assert game.state.discard == [CHANCE]
     assert isinstance(game.decision, HitOrStay)
     assert Stay() in game.legal_moves
@@ -391,7 +400,8 @@ def test_match_ends_after_round_reaching_target(
     ('player_count', 'dealer', 'random_state', 'message'),
     [
         (0, 0, None, 'player_count'),
-        (MAX_PLAYERS + 1, 0, None, 'player_count'),
+        (1, 0, None, 'player_count'),
+        (MAX_PLAYERS_PER_GAME + 1, 0, None, 'player_count'),
         (2, -1, None, 'dealer'),
         (2, 2, None, 'dealer'),
         (2, 0, 1, 'deck or a random_state'),
@@ -417,7 +427,7 @@ def test_view_rejects_a_seat_outside_the_game(seat: int) -> None:
 
 
 def test_draw_fails_if_deck_and_discard_are_exhausted() -> None:
-    game = stacked_game([number(2)], player_count=1)
+    game = stacked_game([number(2), number(3)])
     with pytest.raises(RuntimeError, match='deck is empty'):
         game.apply(Hit())
 

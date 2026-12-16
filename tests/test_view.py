@@ -107,9 +107,10 @@ def test_view_does_not_reveal_the_draw_order() -> None:
     # Same public state, different hidden order: views and imagined decks must agree.
     rest = [number(value) for value in range(1, 9)]
     games = [
-        Game(1, deck=Deck.stacked([number(12), *order])) for order in (rest, rest[::-1])
+        Game(2, deck=Deck.stacked([number(12), number(11), *order]))
+        for order in (rest, rest[::-1])
     ]
-    views = [game.view(0) for game in games]
+    views = [game.view(1) for game in games]
     assert public(views[0]) == public(views[1])
     for view in views:
         view.pin_deck(Random(5))
@@ -157,18 +158,23 @@ def test_a_card_is_rejected_while_a_decision_is_needed() -> None:
 
 
 def test_an_empty_draw_pile_deals_from_the_discard_pile_and_reshuffles_it() -> None:
-    # Busting on the second 5 discards both; round 2 deals the 3, emptying the pile.
-    game = Game(1, deck=Deck.stacked([number(5), number(5), number(3)]))
+    # Busting on the second 5 and staying on the 1 discards all three; round 2
+    # deals the 3 and 4, emptying the draw pile.
+    game = Game(
+        2, deck=Deck.stacked([number(5), number(1), number(5), number(3), number(4)])
+    )
     game.apply(Hit())
+    game.apply(Stay())
     assert game.round_number == 2
     view = game.view(0)
     assert view.cards_remaining == 0
-    assert dict(view.next_cards()) == {number(5): 2}
+    assert dict(view.next_cards()) == {number(5): 2, number(1): 1}
     start = view.state.mark()
     view.apply(Hit())
     view.deal(number(5))
     assert DiscardShuffled(2) in view.state.history(start)
-    assert view.discard == () and view.draw_pile == (number(5),)
+    assert view.discard == ()
+    assert Counter(view.draw_pile) == {number(5): 1, number(1): 1}
 
 
 def test_sampled_draws_come_from_the_given_rng() -> None:

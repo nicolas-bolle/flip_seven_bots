@@ -76,15 +76,17 @@ def test_undo_restores_every_earlier_decision_and_redo_replays_the_game(
 
 
 def test_undoing_a_reshuffle_restores_the_order_redrawn_on_redo() -> None:
-    # Round 1 busts on the second 5 and round 2 stays on the 1, so round 3's
-    # hit finds the draw pile empty and reshuffles the discard pile.
-    game = Game(1, deck=Deck.stacked([number(5), number(5), number(1), number(2)]))
+    # Round 1 busts seat 1 on the second 5 and seat 0 stays on the 1; round 2's
+    # deal empties the draw pile so its first hit reshuffles the discard pile.
+    game = Game(
+        2, deck=Deck.stacked([number(5), number(1), number(5), number(2), number(3)])
+    )
     game.apply(Hit())
     game.apply(Stay())
-    assert game.round_number == 3 and game.state.draw_count == 0
+    assert game.round_number == 2 and game.state.draw_count == 0
     before = snapshot(game)
     game.apply(Hit())
-    assert DiscardShuffled(3) in game.history
+    assert DiscardShuffled(2) in game.history
     after = snapshot(game)
     game.undo()
     assert snapshot(game) == before

@@ -95,7 +95,11 @@ def test_replaying_a_crash_report_reproduces_the_crash(tmp_path: Path) -> None:
         def choose(self, view: GameView) -> Move:
             return Target(5)
 
-    table = Table([Seat('Bot', IllegalBot())], random_state=1, bot_delay_ms=0)
+    table = Table(
+        [Seat('Bot 1', IllegalBot()), Seat('Bot 2', IllegalBot())],
+        random_state=1,
+        bot_delay_ms=0,
+    )
     with pytest.raises(ValueError, match='illegal move') as crash:
         table.update(0)
     path = write_report(table, 'crashed', tmp_path, error=str(crash.value), now=NOW)
@@ -119,7 +123,7 @@ def test_reports_written_in_the_same_second_get_distinct_names(tmp_path: Path) -
 def test_custom_games_are_reported_without_replay_data(tmp_path: Path) -> None:
     draws = [Card(CardType.NUMBER, 4)] * 3
     table = Table(
-        [Seat('You')],
+        [Seat('You'), Seat('Rival')],
         new_game=lambda count, _seed: Game(count, deck=Deck.stacked(draws)),
     )
     path = write_report(table, 'stacked', tmp_path, now=NOW)

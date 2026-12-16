@@ -4,7 +4,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from random import Random
 
-from flip_seven_bots.game import Bot, Game, GameView, Move, RoundResult, Rules
+from flip_seven_bots.game import (
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
+    Bot,
+    Game,
+    GameView,
+    Move,
+    RoundResult,
+    Rules,
+)
 
 MINIMUM_BOT_TIME_SECONDS = 1
 
@@ -59,8 +68,11 @@ class Table:
         bot_delay_ms: int = MINIMUM_BOT_TIME_SECONDS * 1000,
         rules: Rules | None = None,
     ):
-        if not seats:
-            raise ValueError('a table needs at least one seat')
+        if not MIN_PLAYERS_PER_GAME <= len(seats) <= MAX_PLAYERS_PER_GAME:
+            raise ValueError(
+                f'a table needs between {MIN_PLAYERS_PER_GAME} and '
+                f'{MAX_PLAYERS_PER_GAME} seats'
+            )
         if rules is not None and new_game is not seeded_game:
             raise ValueError('pass rules to the custom game factory instead')
         self.seats = tuple(seats)

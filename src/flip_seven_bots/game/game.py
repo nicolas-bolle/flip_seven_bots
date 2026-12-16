@@ -6,11 +6,11 @@ from random import Random
 from .bot import Bot
 from .deck import Deck
 from .model import Card, CardDrawn, Decision, GameEvent, Move, RoundResult
-from .rules import MAX_PLAYERS, Rules
+from .rules import MAX_PLAYERS_PER_GAME, MIN_PLAYERS_PER_GAME, Rules
 from .state import DrawCard, GameState, Player
 from .view import GameView
 
-__all__ = ['MAX_PLAYERS', 'Game']
+__all__ = ['MAX_PLAYERS_PER_GAME', 'MIN_PLAYERS_PER_GAME', 'Game']
 
 
 class Game:
@@ -20,8 +20,9 @@ class Game:
     through ``view``, which never exposes the deck order. Use
     ``VengeanceRules`` to select the alternate game.
 
-    ``player_count`` must be between one and ``MAX_PLAYERS`` and ``dealer``
-    must identify a seat. ``random_state`` controls the shuffled deck; alternatively,
+    ``player_count`` must be between ``MIN_PLAYERS_PER_GAME`` and
+    ``MAX_PLAYERS_PER_GAME`` and ``dealer`` must identify a seat.
+    ``random_state`` controls the shuffled deck; alternatively,
     pass a prepared ``deck`` (but not both). ``bots`` gives one bot, or
     ``None`` for a human, per seat; they are kept here, not in the state. Initial dealing occurs during
     construction and may itself stop at an action-card decision.

@@ -86,7 +86,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         from random import Random
 
         from .bots.library import resolve
-        from .game import Bot, GameView, Move, Rules, VengeanceRules
+        from .game import (
+            MAX_PLAYERS_PER_GAME,
+            MIN_PLAYERS_PER_GAME,
+            Bot,
+            GameView,
+            Move,
+            Rules,
+            VengeanceRules,
+        )
         from .simulation import play_game
 
         try:
@@ -95,6 +103,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             ]
         except ValueError as error:
             parser.error(str(error))
+        if not MIN_PLAYERS_PER_GAME <= len(loaded) <= MAX_PLAYERS_PER_GAME:
+            parser.error(
+                f'trace needs between {MIN_PLAYERS_PER_GAME} and '
+                f'{MAX_PLAYERS_PER_GAME} bots'
+            )
         if not 0 <= args.seat < len(loaded):
             parser.error('--seat must identify a bot')
         rng = Random(args.random_state)

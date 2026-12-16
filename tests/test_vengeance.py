@@ -89,18 +89,21 @@ def test_zero_forces_hit_and_only_zeroes_the_round_score() -> None:
 
 
 def test_zero_holder_who_flips_seven_scores_the_hand_and_bonus() -> None:
-    draws = [ZERO] + [number(n) for n in range(1, 7)]
+    draws = [ZERO, number(8)] + [number(n) for n in range(1, 7)]
     game = Game(
-        1,
+        2,
         deck=Deck.stacked(draws),
         rules=VengeanceRules(target_score=1),
     )
-    for _ in range(6):
+    assert game.legal_moves == (HIT,)
+    game.apply(HIT)
+    game.apply(STAY)
+    for _ in range(5):
         assert game.legal_moves == (HIT,)
         game.apply(HIT)
     assert game.is_finished
     assert game.last_round is not None
-    assert game.last_round.scores == (21 + 15,)
+    assert game.last_round.scores == (8, 21 + 15)
 
 
 def test_unlucky_seven_discards_existing_numbers_and_modifiers_without_busting() -> (
@@ -123,12 +126,14 @@ def test_lucky_thirteen_allows_two_thirteens_but_not_three() -> None:
 
 
 def test_both_thirteens_count_toward_flip_seven() -> None:
-    draws = [LUCKY, number(13)] + [number(n) for n in range(1, 6)]
-    game = Game(1, deck=Deck.stacked(draws), rules=VengeanceRules(target_score=1))
-    for _ in range(6):
+    draws = [LUCKY, number(8), number(13)] + [number(n) for n in range(1, 6)]
+    game = Game(2, deck=Deck.stacked(draws), rules=VengeanceRules(target_score=1))
+    game.apply(HIT)
+    game.apply(STAY)
+    for _ in range(5):
         game.apply(HIT)
     assert game.last_round is not None
-    assert game.last_round.scores == (26 + sum(range(1, 6)) + 15,)
+    assert game.last_round.scores == (8, 26 + sum(range(1, 6)) + 15)
 
 
 def test_just_one_more_can_target_a_stayed_player_and_they_remain_stayed() -> None:
@@ -173,10 +178,14 @@ def test_player_with_no_cards_must_hit_after_giving_away_initial_modifier() -> N
 
 
 def test_just_one_more_resolves_drawn_action_even_if_everyone_has_stayed() -> None:
-    game = game_with([number(2), ONE_MORE, STEAL], players=1)
+    game = game_with([number(2), number(3), ONE_MORE, STEAL, number(4), number(5)])
+    game.apply(STAY)
     game.apply(HIT)
     game.apply(Target(0))
+    assert isinstance(game.decision, ChooseCard) and game.decision.card == STEAL
+    choose_card(game, 1, number(2))
     assert game.last_round is not None
+    assert game.last_round.scores == (5, 0)
     assert STEAL in game.state.discard
 
 
@@ -359,7 +368,7 @@ def test_discard_selects_a_face_up_card_and_changes_score() -> None:
 
 @pytest.mark.parametrize('card', [SWAP, STEAL, DISCARD])
 def test_untargetable_action_is_discarded(card: Card) -> None:
-    game = game_with([card, number(2)], players=1)
+    game = game_with([card, number(2)])
     assert isinstance(game.decision, HitOrStay)
     assert card in game.state.discard
 

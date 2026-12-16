@@ -57,9 +57,9 @@ Rules notes:
   before their turn is still active, so they are dealt a card as well. The
   rulebook allows for this, noting that after the deal some players may have
   no cards and others three or four.
-- Ties for the highest final score produce multiple winners. One- and
-  two-player games use the same rules and goal.
-- A game seats at most 10 players, so the deck can never run out. The draw
+- Ties for the highest final score produce multiple winners.
+- A game seats 2 to 10 players, with the same rules and goal at every table
+  size. Capping the table at 10 means the deck can never run out. The draw
   pile runs out only if every card is in front of a player, and each player
   holds at most seven number cards. With 12 or more players, the table could
   hold every number card and leave nothing to draw. The rulebooks allow up to
@@ -183,7 +183,7 @@ uv run flip7 play --brutal --random-state 7
 | `--bug-dir PATH` | Folder for bug and crash reports (default `bug_reports`) |
 | `--setup`, `--no-setup` | Show or skip the setup screen explicitly |
 
-Seats are filled in the order given, up to ten players. With only a mode flag,
+Seats are filled in the order given, from 2 to 10 players. With only a mode flag,
 the default players are used.
 
 ### From Python

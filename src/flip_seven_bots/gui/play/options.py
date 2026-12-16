@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from flip_seven_bots.bots.library import number_duplicates, resolve
-from flip_seven_bots.game import MAX_PLAYERS
+from flip_seven_bots.game import MAX_PLAYERS_PER_GAME, MIN_PLAYERS_PER_GAME
 
 from .table import Seat
 
@@ -118,8 +118,10 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
             seats = default_seats()
         except ValueError as error:
             parser.error(str(error))
-    elif len(seats) > MAX_PLAYERS:
-        parser.error(f'at most {MAX_PLAYERS} players fit on the screen')
+    elif len(seats) < MIN_PLAYERS_PER_GAME:
+        parser.error(f'a game needs at least {MIN_PLAYERS_PER_GAME} players')
+    elif len(seats) > MAX_PLAYERS_PER_GAME:
+        parser.error(f'at most {MAX_PLAYERS_PER_GAME} players fit on the screen')
     show_setup = args.setup or (
         not args.no_setup and not (sys.argv[1:] if argv is None else argv)
     )

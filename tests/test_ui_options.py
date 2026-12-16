@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from flip_seven_bots.bots import ExpectedValueBot, RandomBot, ThresholdBot
-from flip_seven_bots.gui.play.options import MAX_PLAYERS, parse_options
+from flip_seven_bots.gui.play.options import MAX_PLAYERS_PER_GAME, parse_options
 
 
 def test_no_options_gives_the_default_table() -> None:
@@ -62,13 +62,15 @@ def test_duplicate_names_are_numbered() -> None:
         ['--bot', 'threshold:30'],
         ['--bot', 'missing.toml'],
         ['--human', ' '],
-        ['--bot', 'random'] * (MAX_PLAYERS + 1),
+        ['--bot', 'random'],
+        ['--bot', 'random'] * (MAX_PLAYERS_PER_GAME + 1),
     ],
     ids=[
         'unknown',
         'old-spec',
         'missing-file',
         'blank-name',
+        'too-few',
         'too-many',
     ],
 )
@@ -86,7 +88,15 @@ def test_seed_and_bug_folder_can_be_set() -> None:
 
 def test_setup_flags_override_the_options_given_default() -> None:
     options = parse_options(
-        ['--setup', '--bot', 'rival=threshold-20', '--random-state', '7']
+        [
+            '--setup',
+            '--bot',
+            'rival=threshold-20',
+            '--bot',
+            'random',
+            '--random-state',
+            '7',
+        ]
     )
     assert options.show_setup
     assert options.seats[0].name == 'rival'

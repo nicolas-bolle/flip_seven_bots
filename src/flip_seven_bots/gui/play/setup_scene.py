@@ -9,7 +9,8 @@ from ..common.bot_choices import bot_choices, bot_label, next_choice
 from ..common.theme import ACCENT, BACKGROUND, MUTED, TEXT
 from ..common.widgets import draw_button, draw_field, draw_text
 from .options import (
-    MAX_PLAYERS,
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
     _human_seat,
     _number_duplicates,
     bot_seat,
@@ -123,7 +124,7 @@ class SetupScene:
             self.vengeance = True
         elif BRUTAL_BUTTON.collidepoint(pos) and self.vengeance:
             self.brutal = not self.brutal
-        elif ADD_BUTTON.collidepoint(pos) and len(self.players) < MAX_PLAYERS:
+        elif ADD_BUTTON.collidepoint(pos) and len(self.players) < MAX_PLAYERS_PER_GAME:
             self.players.append(_PlayerSetting(f'Player {len(self.players) + 1}'))
         elif START_BUTTON.collidepoint(pos):
             self._start()
@@ -134,7 +135,10 @@ class SetupScene:
                     self._focus = index
                 elif bot.collidepoint(pos):
                     player.bot = next_choice(self._choices, player.bot)
-                elif remove.collidepoint(pos) and len(self.players) > 1:
+                elif (
+                    remove.collidepoint(pos)
+                    and len(self.players) > MIN_PLAYERS_PER_GAME
+                ):
                     self.players.pop(index)
                 else:
                     continue
@@ -142,6 +146,12 @@ class SetupScene:
                 break
 
     def _start(self) -> None:
+        if not MIN_PLAYERS_PER_GAME <= len(self.players) <= MAX_PLAYERS_PER_GAME:
+            self.error = (
+                f'a game needs between {MIN_PLAYERS_PER_GAME} and '
+                f'{MAX_PLAYERS_PER_GAME} players'
+            )
+            return
         seats = []
         try:
             for player in self.players:
@@ -184,9 +194,17 @@ class SetupScene:
             self._field(screen, name, player.name, self._focus == index)
             label = 'Human' if player.bot is None else bot_label(player.bot)
             self._button(screen, bot, label)
-            self._button(screen, remove, 'Remove', disabled=len(self.players) == 1)
+            self._button(
+                screen,
+                remove,
+                'Remove',
+                disabled=len(self.players) <= MIN_PLAYERS_PER_GAME,
+            )
         self._button(
-            screen, ADD_BUTTON, 'Add player', disabled=len(self.players) >= MAX_PLAYERS
+            screen,
+            ADD_BUTTON,
+            'Add player',
+            disabled=len(self.players) >= MAX_PLAYERS_PER_GAME,
         )
         self._button(screen, START_BUTTON, 'Start  [Enter]', selected=True)
         self._text(

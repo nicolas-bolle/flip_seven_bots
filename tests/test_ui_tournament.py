@@ -17,7 +17,13 @@ from flip_seven_bots.bots import (
     ThresholdBot,
     available,
 )
-from flip_seven_bots.game import Bot, GameView, Move
+from flip_seven_bots.game import (
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
+    Bot,
+    GameView,
+    Move,
+)
 from flip_seven_bots.gui.tournament import app, run_scene
 from flip_seven_bots.gui.tournament.run_scene import (
     CHART,
@@ -196,6 +202,18 @@ def test_setup_accepts_automatic_workers_and_rejects_invalid_counts() -> None:
     scene.handle_event(pygame.event.Event(pygame.TEXTINPUT, text='1'))
     click(scene, START_BUTTON)
     assert scene.result is not None and scene.result.jobs == -1
+
+
+def test_setup_caps_players_per_game_at_max_players() -> None:
+    argv = ['--bot', 'random'] * (MAX_PLAYERS_PER_GAME + 1)
+    scene = TournamentSetupScene(parse_options(argv))
+    replace_field(scene, TABLE_FIELD, str(MAX_PLAYERS_PER_GAME + 1))
+    click(scene, START_BUTTON)
+    assert scene.result is None
+    assert scene.error == (
+        f'players per game must be between {MIN_PLAYERS_PER_GAME} and '
+        f'{MAX_PLAYERS_PER_GAME}'
+    )
 
 
 def test_setup_limits_bot_count() -> None:

@@ -17,6 +17,11 @@ class Bot(ABC):
     ``view.decision`` describes what is being decided and ``view.seat`` is the
     deciding seat. A typical bot matches on the decision's type and delegates
     each case to a function from ``bots.policies`` or ``bots.rollouts``.
+
+    Every bot must handle any game size from ``MIN_PLAYERS_PER_GAME`` (2)
+    through ``MAX_PLAYERS_PER_GAME`` (10). Bots that vary their strategy by
+    table size can read ``player_count`` in ``on_game_start`` or
+    ``len(view.players)`` in ``choose``.
     """
 
     @abstractmethod
