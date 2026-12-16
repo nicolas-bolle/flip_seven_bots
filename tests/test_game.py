@@ -3,7 +3,7 @@ from collections import Counter
 import pytest
 
 from flip_seven_bots.game import (
-    MAX_PLAYERS,
+    MAX_PLAYERS_PER_GAME,
     Card,
     CardDrawn,
     CardType,
@@ -401,7 +401,7 @@ def test_match_ends_after_round_reaching_target(
     [
         (0, 0, None, 'player_count'),
         (1, 0, None, 'player_count'),
-        (MAX_PLAYERS + 1, 0, None, 'player_count'),
+        (MAX_PLAYERS_PER_GAME + 1, 0, None, 'player_count'),
         (2, -1, None, 'dealer'),
         (2, 2, None, 'dealer'),
         (2, 0, 1, 'deck or a random_state'),

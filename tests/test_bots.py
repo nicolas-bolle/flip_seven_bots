@@ -16,6 +16,8 @@ from flip_seven_bots.bots import (
 )
 from flip_seven_bots.bots.library import PRESETS
 from flip_seven_bots.game import (
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
     Bot,
     Card,
     CardType,
@@ -40,7 +42,10 @@ SECOND_CHANCE = Card(CardType.SECOND_CHANCE)
 
 @pytest.mark.parametrize('name', PRESETS)
 @pytest.mark.parametrize('mode', ['base', 'vengeance', 'brutal'])
-def test_preset_bots_play_legal_reproducible_games(name: str, mode: str) -> None:
+@pytest.mark.parametrize('player_count', [MIN_PLAYERS_PER_GAME, MAX_PLAYERS_PER_GAME])
+def test_preset_bots_play_legal_reproducible_games(
+    name: str, mode: str, player_count: int
+) -> None:
     config = resolve(name)
     rules = (
         Rules(target_score=25)
@@ -49,8 +54,8 @@ def test_preset_bots_play_legal_reproducible_games(name: str, mode: str) -> None
     )
 
     def play() -> list[Move]:
-        game = Game(2, random_state=13, rules=rules)
-        bots = [config(1), config(2)]
+        game = Game(player_count, random_state=13, rules=rules)
+        bots = [config(seat + 1) for seat in range(player_count)]
         moves: list[Move] = []
         while not game.is_finished:
             assert len(moves) < 1000

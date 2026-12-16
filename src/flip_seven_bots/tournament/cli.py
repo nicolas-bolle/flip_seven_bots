@@ -17,7 +17,12 @@ from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.bots.library import number_duplicates, resolve
 
 from .config import TournamentOptions as TournamentOptions  # noqa: PLC0414
-from .core import DEFAULT_JOBS, MAX_PLAYERS, MIN_PLAYERS, max_table_size
+from .core import (
+    DEFAULT_JOBS,
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
+    max_table_size,
+)
 from .ratings import (
     DEFAULT_CONFIDENCE,
     DEFAULT_INITIAL_RATING,
@@ -151,7 +156,7 @@ def _parser(*, launch: bool) -> argparse.ArgumentParser:
         metavar='N',
         help=(
             'bots seated in each game, chosen at random '
-            f'(default: all, up to {MAX_PLAYERS})'
+            f'(default: all, up to {MAX_PLAYERS_PER_GAME})'
         ),
     )
     parser.add_argument(
@@ -218,14 +223,16 @@ def _options(
         loaded: list[BotSpec] = args.bots or [resolve(name) for name in DEFAULT_BOTS]
     except ValueError as error:
         parser.error(str(error))
-    if len(loaded) < MIN_PLAYERS:
-        parser.error(f'a tournament needs at least {MIN_PLAYERS} bots')
+    if len(loaded) < MIN_PLAYERS_PER_GAME:
+        parser.error(f'a tournament needs at least {MIN_PLAYERS_PER_GAME} bots')
     names = number_duplicates([bot.name for bot in loaded])
     bots = dict(zip(names, loaded))
     largest = max_table_size(len(bots))
     table = args.players_per_game
-    if table is not None and not MIN_PLAYERS <= table <= largest:
-        parser.error(f'--players-per-game must be between {MIN_PLAYERS} and {largest}')
+    if table is not None and not MIN_PLAYERS_PER_GAME <= table <= largest:
+        parser.error(
+            f'--players-per-game must be between {MIN_PLAYERS_PER_GAME} and {largest}'
+        )
     return TournamentOptions(
         bots=bots,
         games=args.games,

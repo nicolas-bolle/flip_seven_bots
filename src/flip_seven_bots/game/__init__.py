@@ -26,13 +26,13 @@ from .model import (
     TakeBonus,
     Target,
 )
-from .rules import MAX_PLAYERS, MIN_PLAYERS, Rules, VengeanceRules
+from .rules import MAX_PLAYERS_PER_GAME, MIN_PLAYERS_PER_GAME, Rules, VengeanceRules
 from .state import GameState, Player
 from .view import GameView, Mark
 
 __all__ = [
-    'MAX_PLAYERS',
-    'MIN_PLAYERS',
+    'MAX_PLAYERS_PER_GAME',
+    'MIN_PLAYERS_PER_GAME',
     'Bot',
     'Card',
     'CardDrawn',

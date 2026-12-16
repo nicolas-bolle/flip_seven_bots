@@ -5,7 +5,11 @@ import pygame
 import pytest
 
 from flip_seven_bots.bots import BotSpec, ExpectedValueBot, ThresholdBot, available
-from flip_seven_bots.gui.play.options import MAX_PLAYERS, MIN_PLAYERS, bot_seat
+from flip_seven_bots.gui.play.options import (
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
+    bot_seat,
+)
 from flip_seven_bots.gui.play.setup_scene import (
     ADD_BUTTON,
     BRUTAL_BUTTON,
@@ -83,10 +87,10 @@ def test_setup_validates_names_and_player_limit() -> None:
     replace_field(scene, _row_rects(0)[0], 'You')
     for _ in range(len(scene.players)):
         click(scene, _row_rects(0)[2])
-    assert len(scene.players) == MIN_PLAYERS
-    for _ in range(MAX_PLAYERS):
+    assert len(scene.players) == MIN_PLAYERS_PER_GAME
+    for _ in range(MAX_PLAYERS_PER_GAME):
         click(scene, ADD_BUTTON)
-    assert len(scene.players) == MAX_PLAYERS
+    assert len(scene.players) == MAX_PLAYERS_PER_GAME
 
 
 def test_setup_keeps_a_bot_given_by_path_and_reports_invalid_files(

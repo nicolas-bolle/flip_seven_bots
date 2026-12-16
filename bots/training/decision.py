@@ -14,7 +14,7 @@ import pandas as pd
 from optuna.trial import FrozenTrial, TrialState
 
 from flip_seven_bots.bots import Bot, BotSpec, DecisionBot, resolve
-from flip_seven_bots.game import MAX_PLAYERS, Rules
+from flip_seven_bots.game import MAX_PLAYERS_PER_GAME, Rules
 from flip_seven_bots.tournament import run_tournament
 
 _OPPONENTS = ('threshold-20', 'threshold-30', 'expected')
@@ -49,9 +49,10 @@ class TrainingOptions:
                 raise TrainingConfigurationError(f'{name} must be at least one')
         if not isfinite(self.margin_scale) or self.margin_scale <= 0:
             raise TrainingConfigurationError('margin_scale must be finite and positive')
-        if self.finalists >= MAX_PLAYERS:
+        if self.finalists >= MAX_PLAYERS_PER_GAME:
             raise TrainingConfigurationError(
-                f'finalists must be at most {MAX_PLAYERS - 1} to leave room for the baseline'
+                f'finalists must be at most {MAX_PLAYERS_PER_GAME - 1} to leave room '
+                'for the baseline'
             )
         if self.random_state == self.validation_random_state:
             raise TrainingConfigurationError(

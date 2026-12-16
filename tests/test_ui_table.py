@@ -1,6 +1,8 @@
 import pytest
 
 from flip_seven_bots.game import (
+    MAX_PLAYERS_PER_GAME,
+    MIN_PLAYERS_PER_GAME,
     Bot,
     Card,
     CardType,
@@ -130,9 +132,16 @@ def test_bots_play_a_table_without_humans() -> None:
     assert table.human_to_act is None
 
 
-@pytest.mark.parametrize('seats', [[], [Seat('You')]], ids=['empty', 'one-seat'])
-def test_table_needs_at_least_two_seats(seats: list[Seat]) -> None:
-    with pytest.raises(ValueError, match='at least 2 seats'):
+@pytest.mark.parametrize(
+    'seats',
+    [[], [Seat('You')], [Seat(f'P{i}') for i in range(MAX_PLAYERS_PER_GAME + 1)]],
+    ids=['empty', 'one-seat', 'too-many'],
+)
+def test_table_enforces_player_count_bounds(seats: list[Seat]) -> None:
+    with pytest.raises(
+        ValueError,
+        match=f'between {MIN_PLAYERS_PER_GAME} and {MAX_PLAYERS_PER_GAME} seats',
+    ):
         Table(seats)
 
 

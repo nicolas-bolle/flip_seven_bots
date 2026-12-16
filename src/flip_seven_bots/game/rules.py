@@ -42,10 +42,10 @@ from .state import (
 TARGET_SCORE = 200
 FLIP_SEVEN_BONUS = 15
 
-MIN_PLAYERS = 2
+MIN_PLAYERS_PER_GAME = 2
 """Fewest seats a game allows."""
 
-MAX_PLAYERS = 10
+MAX_PLAYERS_PER_GAME = 10
 """Most seats a game allows, so the draw and discard piles can never both run out.
 
 Each player holds at most seven number cards, and the one drawing at most six,
@@ -134,9 +134,10 @@ class Rules:
 
         ``draw_pile`` defaults to ``build_deck()``.
         """
-        if not MIN_PLAYERS <= player_count <= MAX_PLAYERS:
+        if not MIN_PLAYERS_PER_GAME <= player_count <= MAX_PLAYERS_PER_GAME:
             raise ValueError(
-                f'player_count must be between {MIN_PLAYERS} and {MAX_PLAYERS}'
+                f'player_count must be between {MIN_PLAYERS_PER_GAME} and '
+                f'{MAX_PLAYERS_PER_GAME}'
             )
         if not 0 <= dealer < player_count:
             raise ValueError('dealer must be a valid player index')

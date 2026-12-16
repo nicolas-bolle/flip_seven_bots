@@ -40,6 +40,11 @@ structure is to match on it and hand each case to a function from
 
 The rules for a bot that can be saved, loaded, or passed to a tournament:
 
+- Every bot must play legal moves for any table size from
+  `MIN_PLAYERS_PER_GAME` (2) through `MAX_PLAYERS_PER_GAME` (10) in every game
+  mode. Bots that adapt to table size can inspect `player_count` in `on_game_start(seat, player_count, rules)` or
+  `len(view.players)` in `choose(view)` (handling `choose` even if
+  `on_game_start` was not called).
 - Each `__init__` argument is a parameter and must be keyword-only (declared
   after `*`), so bots are always built as `CarefulBot(threshold=25)`. Annotate
   each one and store it as an attribute of the same name

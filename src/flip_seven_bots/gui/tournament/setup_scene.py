@@ -6,8 +6,9 @@ import pygame
 
 from flip_seven_bots.bots.files import BotSpec
 from flip_seven_bots.bots.library import number_duplicates, resolve
-from flip_seven_bots.game import MIN_PLAYERS
+from flip_seven_bots.game import MIN_PLAYERS_PER_GAME
 from flip_seven_bots.tournament.config import TournamentOptions
+from flip_seven_bots.tournament.core import max_table_size
 
 from ..common.bot_choices import bot_choices, bot_label, next_choice
 from ..common.theme import ACCENT, BACKGROUND, MUTED
@@ -157,7 +158,7 @@ class TournamentSetupScene:
                     self._focus = ('name', index)
                 elif choice.collidepoint(pos):
                     bot.source = next_choice(self._choices, bot.source)
-                elif remove.collidepoint(pos) and len(self.bots) > 2:
+                elif remove.collidepoint(pos) and len(self.bots) > MIN_PLAYERS_PER_GAME:
                     self.bots.pop(index)
                 else:
                     continue
@@ -180,9 +181,10 @@ class TournamentSetupScene:
         if games < 1:
             raise ValueError('play at least one game')
         table = int(self.numbers['table']) if self.numbers['table'] else None
-        if table is not None and not MIN_PLAYERS <= table <= len(bots):
+        largest = max_table_size(len(bots))
+        if table is not None and not MIN_PLAYERS_PER_GAME <= table <= largest:
             raise ValueError(
-                f'players per game must be between {MIN_PLAYERS} and {len(bots)}'
+                f'players per game must be between {MIN_PLAYERS_PER_GAME} and {largest}'
             )
         jobs_text = self.numbers['jobs']
         jobs = int(jobs_text) if jobs_text not in ('', '-') else 0
@@ -241,7 +243,13 @@ class TournamentSetupScene:
             name, choice, remove = _row_rects(index)
             draw_field(screen, font, name, bot.name, self._focus == ('name', index))
             draw_button(screen, font, choice, bot_label(bot.source))
-            draw_button(screen, font, remove, 'Remove', disabled=len(self.bots) <= 2)
+            draw_button(
+                screen,
+                font,
+                remove,
+                'Remove',
+                disabled=len(self.bots) <= MIN_PLAYERS_PER_GAME,
+            )
         draw_button(
             screen, font, ADD_BUTTON, 'Add bot', disabled=len(self.bots) >= MAX_BOTS
         )

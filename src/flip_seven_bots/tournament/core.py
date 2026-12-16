@@ -17,7 +17,7 @@ import plotly.graph_objects as go
 from tqdm.auto import tqdm
 
 from flip_seven_bots.bots.base import Bot, fresh
-from flip_seven_bots.game import MAX_PLAYERS, MIN_PLAYERS, Rules
+from flip_seven_bots.game import MAX_PLAYERS_PER_GAME, MIN_PLAYERS_PER_GAME, Rules
 from flip_seven_bots.simulation import play_game
 
 from . import plots
@@ -201,7 +201,7 @@ def _prototype_factory(bot: Bot) -> BotFactory:
 
 def max_table_size(bot_count: int) -> int:
     """Largest table for ``bot_count`` bots, which is also the default table size."""
-    return min(bot_count, MAX_PLAYERS)
+    return min(bot_count, MAX_PLAYERS_PER_GAME)
 
 
 def play_tournament(
@@ -227,10 +227,10 @@ def play_tournament(
     table_size = largest if players_per_game is None else players_per_game
     if games < 1:
         raise ValueError('games must be at least one')
-    if not MIN_PLAYERS <= table_size <= largest:
+    if not MIN_PLAYERS_PER_GAME <= table_size <= largest:
         raise ValueError(
-            f'players_per_game must be between {MIN_PLAYERS} and the number of bots, '
-            f'up to {MAX_PLAYERS}'
+            f'players_per_game must be between {MIN_PLAYERS_PER_GAME} and the number '
+            f'of bots, up to {MAX_PLAYERS_PER_GAME}'
         )
     if k_half_life is not None and k_half_life <= 0:
         raise ValueError('k_half_life must be positive')
@@ -320,9 +320,10 @@ def run_tournament(
 ) -> TournamentResult:
     """Play ``games`` games between named bots and rate them.
 
-    Each game seats ``players_per_game`` bots (default: all of them, up to
-    ``MAX_PLAYERS``), chosen and ordered at random. ``random_state`` controls
-    seating, decks, and each bot's random state.
+    A tournament may have any number of bots, but each game seats
+    ``players_per_game`` of them (default: all of them, up to
+    ``MAX_PLAYERS_PER_GAME``), chosen and ordered at random. ``random_state``
+    controls seating, decks, and each bot's random state.
     Each game constructs fresh bots from factories accepting a random state.
     Bot instances are also accepted as prototypes and copied with ``fresh``
     for each game. Factories, prototypes, and rules
